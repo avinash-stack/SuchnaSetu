@@ -440,13 +440,15 @@ export async function getRelatedNewsArticles(
       ).slice(0, limit);
     }
 
-    // Filter out same article in-memory if non-UUID ID and sanitize
+    // Filter out same article in-memory if non-UUID ID.
+    // NOTE: Related News cards strictly display title, category, source, and published_at (never body content).
+    // Omit heavy regex sanitization loops across related items to conserve Cloudflare Worker CPU.
     const filtered = (data as NewsArticle[])
       .filter((a) => a.id !== articleId)
       .map((a) => ({
         ...a,
-        summary: ArticleContentExtractor.sanitizeParagraph(a.summary) || a.summary,
-        content: a.content ? ArticleContentExtractor.cleanArticleText(a.content) || a.summary : null,
+        summary: a.summary?.trim() || a.title,
+        content: null,
       }));
     return filtered.slice(0, limit);
   } catch {

@@ -8,6 +8,33 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+// Module-level cached singletons for high-performance internationalization in Cloudflare Workers
+const DATE_FORMATTER_SHORT_EN = new Intl.DateTimeFormat("en-IN", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+
+const DATE_FORMATTER_LONG_EN = new Intl.DateTimeFormat("en-IN", {
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+});
+
+const DATE_FORMATTER_LONG_HI = new Intl.DateTimeFormat("hi-IN", {
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+});
+
+const NUMBER_FORMATTER_INR = new Intl.NumberFormat("en-IN", {
+  style: "currency",
+  currency: "INR",
+  maximumFractionDigits: 0,
+});
+
+const NUMBER_FORMATTER_INTEGER = new Intl.NumberFormat("en-IN");
+
 /**
  * Format ISO date string into readable Indian standard format (e.g. 15 Aug 2026)
  */
@@ -15,11 +42,23 @@ export function formatDate(dateString?: string | null): string {
   if (!dateString) return "N/A";
   try {
     const date = new Date(dateString);
-    return new Intl.DateTimeFormat("en-IN", {
-      day: "numeric",
-      month: "short",
-      year: "numeric",
-    }).format(date);
+    if (isNaN(date.getTime())) return dateString;
+    return DATE_FORMATTER_SHORT_EN.format(date);
+  } catch {
+    return dateString;
+  }
+}
+
+/**
+ * Format ISO date string into full readable Indian standard format (e.g. 15 August 2026 or 15 अगस्त 2026)
+ */
+export function formatLongDate(dateString?: string | null, lang: "en" | "hi" = "en"): string {
+  if (!dateString) return "N/A";
+  try {
+    const date = new Date(dateString);
+    if (isNaN(date.getTime())) return dateString;
+    const formatter = lang === "hi" ? DATE_FORMATTER_LONG_HI : DATE_FORMATTER_LONG_EN;
+    return formatter.format(date);
   } catch {
     return dateString;
   }
@@ -30,11 +69,11 @@ export function formatDate(dateString?: string | null): string {
  */
 export function formatINR(amount?: number | null): string {
   if (amount === undefined || amount === null) return "N/A";
-  return new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    maximumFractionDigits: 0,
-  }).format(amount);
+  try {
+    return NUMBER_FORMATTER_INR.format(amount);
+  } catch {
+    return "N/A";
+  }
 }
 
 /**
@@ -42,7 +81,11 @@ export function formatINR(amount?: number | null): string {
  */
 export function formatNumber(num?: number | null): string {
   if (num === undefined || num === null) return "0";
-  return new Intl.NumberFormat("en-IN").format(num);
+  try {
+    return NUMBER_FORMATTER_INTEGER.format(num);
+  } catch {
+    return String(num);
+  }
 }
 
 /**

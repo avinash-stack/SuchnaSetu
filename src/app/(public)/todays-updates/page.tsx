@@ -2,7 +2,7 @@ import { Metadata } from "next";
 import Link from "next/link";
 import { getTodaysUpdates, TodayUpdateItem } from "@/modules/home/dynamic-sections";
 import { constructMetadata, buildBreadcrumbJsonLd } from "@/lib/seo";
-import { formatDate } from "@/lib/utils";
+import { formatDate, formatLongDate } from "@/lib/utils";
 import {
   Sparkles,
   Briefcase,
@@ -18,11 +18,7 @@ import {
 export const revalidate = 600; // 10 minutes cache for real-time updates
 
 export async function generateMetadata(): Promise<Metadata> {
-  const todayFormatted = new Date().toLocaleDateString("en-IN", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  });
+  const todayFormatted = formatLongDate(new Date().toISOString(), "en");
 
   return constructMetadata({
     title: `Today's Government Job Updates & Latest Notifications - ${todayFormatted}`,

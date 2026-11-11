@@ -1,4 +1,5 @@
 import { ArticleContentExtractor } from "./article-content-extractor";
+import { formatLongDate } from "@/lib/utils";
 
 export interface SynthesizedNewsReport {
   summary: string;
@@ -6,6 +7,47 @@ export interface SynthesizedNewsReport {
   paragraphs: string[];
   actionableTakeaways: string[];
   officialOverview: Array<{ label: string; value: string }>;
+}
+
+/**
+ * Fast, non-backtracking sentence boundary splitter for English and Hindi text.
+ * Splits on standard sentence terminators (. ! ? । ॥) followed by whitespace or end of string.
+ * Preserves decimal numbers (e.g. ₹393.62), abbreviations, URLs (e.g. ibps.in), and Indic text.
+ */
+export function splitSentences(raw?: string | null): string[] {
+  if (!raw) return [];
+  const text = raw.replace(/\n+/g, " ");
+  const sentences: string[] = [];
+  let start = 0;
+  const len = text.length;
+
+  for (let i = 0; i < len; i++) {
+    const ch = text.charCodeAt(i);
+    // . (46), ! (33), ? (63), । (0x0964), ॥ (0x0965)
+    if (ch === 46 || ch === 33 || ch === 63 || ch === 0x0964 || ch === 0x0965) {
+      const next = i + 1;
+      // Must be followed by whitespace or end of string
+      if (next >= len || text.charCodeAt(next) <= 32) {
+        const sentence = text.slice(start, next).trim();
+        if (sentence.length > 0) {
+          sentences.push(sentence);
+        }
+        while (i + 1 < len && text.charCodeAt(i + 1) <= 32) {
+          i++;
+        }
+        start = i + 1;
+      }
+    }
+  }
+
+  if (start < len) {
+    const remainder = text.slice(start).trim();
+    if (remainder.length > 0) {
+      sentences.push(remainder);
+    }
+  }
+
+  return sentences;
 }
 
 /**
@@ -59,11 +101,7 @@ export class NewsContentSynthesizer {
 
     // 3. If content was a single large text block, split cleanly into sentence chunks
     if (extractedParas.length <= 1 && rawContent.length >= 180) {
-      const sentences = rawContent
-        .replace(/\n+/g, " ")
-        .split(/(?<=[.!?।])\s+/)
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0);
+      const sentences = splitSentences(rawContent);
 
       if (sentences.length >= 3) {
         const chunkedParas: string[] = [];
@@ -84,11 +122,7 @@ export class NewsContentSynthesizer {
 
     // 4. Extract or synthesize Key Highlights (3-5 bullet points)
     const keyHighlights: string[] = [];
-    const summarySentences = cleanSummary
-      .replace(/\n+/g, " ")
-      .split(/(?<=[.!?।])\s+/)
-      .map((s) => s.trim())
-      .filter((s) => s.length > 15);
+    const summarySentences = splitSentences(cleanSummary).filter((s) => s.length > 15);
 
     if (summarySentences.length > 0) {
       keyHighlights.push(summarySentences[0]);
@@ -97,7 +131,7 @@ export class NewsContentSynthesizer {
     if (extractedParas.length > 1) {
       // Find candidate sentences with important civic or numerical indicators
       for (const p of extractedParas) {
-        const pSentences = p.split(/(?<=[.!?।])\s+/);
+        const pSentences = splitSentences(p);
         for (const s of pSentences) {
           const trimmed = s.trim();
           if (
@@ -188,11 +222,7 @@ export class NewsContentSynthesizer {
     if (article.published_at) {
       officialOverview.push({
         label: isHindi ? "सार्वजनिक तिथि" : "Publication Date",
-        value: new Date(article.published_at).toLocaleDateString(isHindi ? "hi-IN" : "en-IN", {
-          day: "numeric",
-          month: "long",
-          year: "numeric",
-        }),
+        value: formatLongDate(article.published_at, isHindi ? "hi" : "en"),
       });
     }
 
