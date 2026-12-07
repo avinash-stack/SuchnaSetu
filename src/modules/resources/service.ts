@@ -2,6 +2,7 @@ import { cache } from "react";
 import { unstable_cache } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getPublicSupabaseClient } from "@/lib/supabase/public";
+import { buildPostgrestIlikeOrClauses } from "@/lib/supabase/postgrest";
 import { CareerResource, CareerResourceCategory, ResourceFilterParams, ResourceListResult } from "./types";
 import { RESOURCE_CATEGORIES, FALLBACK_PILLAR_RESOURCES } from "./constants";
 
@@ -87,7 +88,10 @@ export async function getPublicResources(params: ResourceFilterParams = {}): Pro
     }
 
     if (search && search.trim()) {
-      query = query.or(`title.ilike.%${search.trim()}%,excerpt.ilike.%${search.trim()}%`);
+      const orClauses = buildPostgrestIlikeOrClauses(["title", "excerpt"], [search]);
+      if (orClauses.length > 0) {
+        query = query.or(orClauses.join(","));
+      }
     }
 
     query = query.range(offset, offset + limit - 1);

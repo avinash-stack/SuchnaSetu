@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
 import { createPublicClient } from "@/lib/supabase/public";
+import { buildPostgrestIlikeOrClauses } from "@/lib/supabase/postgrest";
 import { cache } from "react";
 import { unstable_cache } from "next/cache";
 import { isUuid } from "@/lib/utils";
@@ -283,18 +284,20 @@ export async function getAdminExams(
     const parsed = parseSearchQuery(params.search);
     const orClauses: string[] = [];
     if (parsed.cleanQuery) {
-      orClauses.push(`title.ilike.%${parsed.cleanQuery}%`);
-      orClauses.push(`short_title.ilike.%${parsed.cleanQuery}%`);
-      orClauses.push(`exam_code.ilike.%${parsed.cleanQuery}%`);
-      orClauses.push(`slug.ilike.%${parsed.cleanQuery}%`);
-      orClauses.push(`description.ilike.%${parsed.cleanQuery}%`);
+      orClauses.push(
+        ...buildPostgrestIlikeOrClauses(
+          ["title", "short_title", "exam_code", "slug", "description"],
+          [parsed.cleanQuery]
+        )
+      );
     }
-    for (const token of parsed.contentTokens) {
-      orClauses.push(`title.ilike.%${token}%`);
-      orClauses.push(`short_title.ilike.%${token}%`);
-      orClauses.push(`exam_code.ilike.%${token}%`);
-      orClauses.push(`slug.ilike.%${token}%`);
-      orClauses.push(`description.ilike.%${token}%`);
+    if (parsed.contentTokens.length > 0) {
+      orClauses.push(
+        ...buildPostgrestIlikeOrClauses(
+          ["title", "short_title", "exam_code", "slug", "description"],
+          parsed.contentTokens
+        )
+      );
     }
     const unique = Array.from(new Set(orClauses)).filter(Boolean);
     if (unique.length > 0) {

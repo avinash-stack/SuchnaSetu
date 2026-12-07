@@ -1,4 +1,5 @@
 import { createPublicClient } from "@/lib/supabase/public";
+import { buildPostgrestIlikeOrClauses } from "@/lib/supabase/postgrest";
 import { unstable_cache } from "next/cache";
 import { GovJobDetailed, JobFilterParams } from "@/modules/jobs/types";
 import { GovExamDetailed, ExamFilterParams } from "@/modules/exams/types";
@@ -372,7 +373,7 @@ export async function searchJobs(params: JobFilterParams = {}): Promise<{
     }
     if (params.qualificationSlug) {
       const qual = allQuals.find((q) => q.slug === params.qualificationSlug);
-      if (qual) query = query.eq("qualification_id", qual.id);
+      if (qual) query = query.eq("min_qualification_id", qual.id);
     }
   }
 
@@ -384,17 +385,19 @@ export async function searchJobs(params: JobFilterParams = {}): Promise<{
 
     // Full phrase match on key fields
     if (parsed.cleanQuery) {
-      orClauses.push(`title.ilike.%${parsed.cleanQuery}%`);
-      orClauses.push(`summary.ilike.%${parsed.cleanQuery}%`);
-      orClauses.push(`slug.ilike.%${parsed.cleanQuery}%`);
+      orClauses.push(
+        ...buildPostgrestIlikeOrClauses(["title", "summary", "slug"], [parsed.cleanQuery])
+      );
     }
 
     // Individual token matches
-    for (const token of parsed.contentTokens) {
-      orClauses.push(`title.ilike.%${token}%`);
-      orClauses.push(`summary.ilike.%${token}%`);
-      orClauses.push(`notification_number.ilike.%${token}%`);
-      orClauses.push(`slug.ilike.%${token}%`);
+    if (parsed.contentTokens.length > 0) {
+      orClauses.push(
+        ...buildPostgrestIlikeOrClauses(
+          ["title", "summary", "notification_number", "slug"],
+          parsed.contentTokens
+        )
+      );
     }
 
     // Matched taxonomy entities
@@ -572,20 +575,22 @@ export async function searchExams(params: ExamFilterParams = {}): Promise<{
 
     // Full phrase match
     if (parsed.cleanQuery) {
-      orClauses.push(`title.ilike.%${parsed.cleanQuery}%`);
-      orClauses.push(`short_title.ilike.%${parsed.cleanQuery}%`);
-      orClauses.push(`description.ilike.%${parsed.cleanQuery}%`);
-      orClauses.push(`exam_code.ilike.%${parsed.cleanQuery}%`);
-      orClauses.push(`slug.ilike.%${parsed.cleanQuery}%`);
+      orClauses.push(
+        ...buildPostgrestIlikeOrClauses(
+          ["title", "short_title", "description", "exam_code", "slug"],
+          [parsed.cleanQuery]
+        )
+      );
     }
 
     // Individual token matches
-    for (const token of parsed.contentTokens) {
-      orClauses.push(`title.ilike.%${token}%`);
-      orClauses.push(`short_title.ilike.%${token}%`);
-      orClauses.push(`description.ilike.%${token}%`);
-      orClauses.push(`exam_code.ilike.%${token}%`);
-      orClauses.push(`slug.ilike.%${token}%`);
+    if (parsed.contentTokens.length > 0) {
+      orClauses.push(
+        ...buildPostgrestIlikeOrClauses(
+          ["title", "short_title", "description", "exam_code", "slug"],
+          parsed.contentTokens
+        )
+      );
     }
 
     // Matched taxonomies
@@ -733,18 +738,21 @@ export async function searchBulletins(params: BulletinFilterParams = {}): Promis
     const orClauses: string[] = [];
 
     if (parsed.cleanQuery) {
-      orClauses.push(`title.ilike.%${parsed.cleanQuery}%`);
-      orClauses.push(`summary.ilike.%${parsed.cleanQuery}%`);
-      orClauses.push(`source_name.ilike.%${parsed.cleanQuery}%`);
-      orClauses.push(`content.ilike.%${parsed.cleanQuery}%`);
-      orClauses.push(`slug.ilike.%${parsed.cleanQuery}%`);
+      orClauses.push(
+        ...buildPostgrestIlikeOrClauses(
+          ["title", "summary", "source_name", "content", "slug"],
+          [parsed.cleanQuery]
+        )
+      );
     }
 
-    for (const token of parsed.contentTokens) {
-      orClauses.push(`title.ilike.%${token}%`);
-      orClauses.push(`summary.ilike.%${token}%`);
-      orClauses.push(`source_name.ilike.%${token}%`);
-      orClauses.push(`content.ilike.%${token}%`);
+    if (parsed.contentTokens.length > 0) {
+      orClauses.push(
+        ...buildPostgrestIlikeOrClauses(
+          ["title", "summary", "source_name", "content"],
+          parsed.contentTokens
+        )
+      );
     }
 
     const uniqueClauses = Array.from(new Set(orClauses)).filter(Boolean);

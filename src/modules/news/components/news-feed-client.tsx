@@ -39,6 +39,18 @@ type NewsFeedClientProps =
       initialTotalPages: number;
     };
 
+export function extractNewsQueryParams(queryString: string) {
+  const sp = new URLSearchParams(queryString);
+  return {
+    page: sp.get("page") || undefined,
+    limit: sp.get("limit") || undefined,
+    lang: sp.get("lang") || undefined,
+    category: sp.get("category") || undefined,
+    state: sp.get("state") || undefined,
+    q: sp.get("q") || sp.get("search") || undefined,
+  };
+}
+
 export function NewsFeedClient(props: NewsFeedClientProps) {
   const { language } = useLanguage();
   const [queryString, setQueryString] = React.useState("");
@@ -49,17 +61,7 @@ export function NewsFeedClient(props: NewsFeedClientProps) {
   });
   const [isLoading, setIsLoading] = React.useState(false);
 
-  const sParams = React.useMemo(() => {
-    const sp = new URLSearchParams(queryString);
-    return {
-      page: sp.get("page") || undefined,
-      limit: sp.get("limit") || undefined,
-      lang: sp.get("lang") || undefined,
-      category: sp.get("category") || undefined,
-      state: sp.get("state") || undefined,
-      q: sp.get("q") || undefined,
-    };
-  }, [queryString]);
+  const sParams = React.useMemo(() => extractNewsQueryParams(queryString), [queryString]);
 
   const lang: "en" | "hi" = sParams.lang === "hi" || language === "hi" ? "hi" : "en";
   const isHindi = lang === "hi";

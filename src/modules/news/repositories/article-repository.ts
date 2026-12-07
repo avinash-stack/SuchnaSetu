@@ -1,5 +1,6 @@
 import { unstable_cache } from "next/cache";
 import { createPublicClient } from "@/lib/supabase/public";
+import { buildPostgrestIlikeOrClauses } from "@/lib/supabase/postgrest";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isUuid } from "@/lib/utils";
 import { NewsArticle, NewsArticleDetailed, NewsFilterParams } from "../types/article";
@@ -145,8 +146,13 @@ export async function getNewsArticles(
     }
 
     if (filter.search && filter.search.trim()) {
-      const searchTerms = filter.search.trim();
-      query = query.or(`title.ilike.%${searchTerms}%,summary.ilike.%${searchTerms}%,source_name.ilike.%${searchTerms}%`);
+      const orClauses = buildPostgrestIlikeOrClauses(
+        ["title", "summary", "source_name"],
+        [filter.search]
+      );
+      if (orClauses.length > 0) {
+        query = query.or(orClauses.join(","));
+      }
     }
 
     if (filter.sort === "popular") {

@@ -1,4 +1,5 @@
 import { createPublicClient } from "@/lib/supabase/public";
+import { buildPostgrestIlikeOrClauses } from "@/lib/supabase/postgrest";
 import { unstable_cache } from "next/cache";
 import { INDIAN_STATES } from "@/lib/constants/states";
 
@@ -29,10 +30,6 @@ const DIRECTORY_ORG_PROJECTION =
 
 const DEFAULT_DIRECTORY_LIMIT = 24;
 const MAX_DIRECTORY_LIMIT = 50;
-
-function sanitizePostgrestTerm(raw: string): string {
-  return raw.replace(/[,()]/g, " ").replace(/\s+/g, " ").trim();
-}
 
 async function fetchPublicOrganizationsUncached(
   params: DirectoryFilterParams = {}
@@ -78,25 +75,25 @@ async function fetchPublicOrganizationsUncached(
     }
   }
 
-  const cleanSearch = sanitizePostgrestTerm(params.search || "");
-  if (cleanSearch) {
-    const lowerSearch = cleanSearch.toLowerCase();
+  const rawSearch = (params.search || "").replace(/[\x00-\x1F\x7F]/g, " ").replace(/\s+/g, " ").trim();
+  if (rawSearch) {
+    const lowerSearch = rawSearch.toLowerCase();
     const matchedStateCodes = INDIAN_STATES.filter((st) =>
       st.name.toLowerCase().includes(lowerSearch)
     ).map((st) => st.code);
 
-    const orClauses = [
-      `name.ilike.%${cleanSearch}%`,
-      `acronym.ilike.%${cleanSearch}%`,
-      `slug.ilike.%${cleanSearch}%`,
-      `jurisdiction.ilike.%${cleanSearch}%`,
-    ];
+    const orClauses = buildPostgrestIlikeOrClauses(
+      ["name", "acronym", "slug", "jurisdiction"],
+      [rawSearch]
+    );
 
     for (const code of matchedStateCodes.slice(0, 5)) {
       orClauses.push(`state_code.eq.${code}`);
     }
 
-    query = query.or(orClauses.join(","));
+    if (orClauses.length > 0) {
+      query = query.or(orClauses.join(","));
+    }
   }
 
   const { data, count, error } = await query

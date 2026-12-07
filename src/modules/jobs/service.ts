@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
 import { createPublicClient } from "@/lib/supabase/public";
+import { buildPostgrestIlikeOrClauses } from "@/lib/supabase/postgrest";
 import { cache } from "react";
 import { unstable_cache } from "next/cache";
 import { GovJob, GovJobDetailed, JobFilterParams, JobVacancy, JobImportantDate, JobEligibility, JobOfficialDocument } from "./types";
@@ -276,16 +277,20 @@ export async function getAdminJobs(params: {
     const parsed = parseSearchQuery(params.search);
     const orClauses: string[] = [];
     if (parsed.cleanQuery) {
-      orClauses.push(`title.ilike.%${parsed.cleanQuery}%`);
-      orClauses.push(`notification_number.ilike.%${parsed.cleanQuery}%`);
-      orClauses.push(`summary.ilike.%${parsed.cleanQuery}%`);
-      orClauses.push(`slug.ilike.%${parsed.cleanQuery}%`);
+      orClauses.push(
+        ...buildPostgrestIlikeOrClauses(
+          ["title", "notification_number", "summary", "slug"],
+          [parsed.cleanQuery]
+        )
+      );
     }
-    for (const token of parsed.contentTokens) {
-      orClauses.push(`title.ilike.%${token}%`);
-      orClauses.push(`notification_number.ilike.%${token}%`);
-      orClauses.push(`summary.ilike.%${token}%`);
-      orClauses.push(`slug.ilike.%${token}%`);
+    if (parsed.contentTokens.length > 0) {
+      orClauses.push(
+        ...buildPostgrestIlikeOrClauses(
+          ["title", "notification_number", "summary", "slug"],
+          parsed.contentTokens
+        )
+      );
     }
     const unique = Array.from(new Set(orClauses)).filter(Boolean);
     if (unique.length > 0) {

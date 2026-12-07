@@ -16,6 +16,7 @@ import { Search } from "lucide-react";
 interface NewsSearchPageProps {
   searchParams: Promise<{
     q?: string;
+    search?: string;
     category?: string;
     page?: string;
     limit?: string;
@@ -25,7 +26,7 @@ interface NewsSearchPageProps {
 
 export async function generateMetadata({ searchParams }: NewsSearchPageProps): Promise<Metadata> {
   const params = await searchParams;
-  const query = params.q || "";
+  const query = params.q || params.search || "";
   const lang = await getRequestedLanguage(params);
   const isHindi = lang === "hi";
   const title = query
@@ -43,7 +44,7 @@ export async function generateMetadata({ searchParams }: NewsSearchPageProps): P
 
 export default async function NewsSearchPage({ searchParams }: NewsSearchPageProps) {
   const params = await searchParams;
-  const query = (params.q || "").trim();
+  const query = (params.q || params.search || "").trim();
   const category = params.category || "all";
   const currentPage = Math.max(1, parseInt(params.page || "1", 10) || 1);
   const rawLimit = parseInt(params.limit || "20", 10);
