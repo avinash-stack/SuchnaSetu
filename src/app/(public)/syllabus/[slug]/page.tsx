@@ -1,7 +1,7 @@
 import { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { createPublicClient } from "@/lib/supabase/public";
 import { constructMetadata, buildSyllabusJsonLd, buildBreadcrumbJsonLd } from "@/lib/seo";
 import { getCanonicalSiteUrl } from "@/lib/constants";
 import { isUuid } from "@/lib/utils";
@@ -24,9 +24,14 @@ interface SyllabusDetailPageProps {
 }
 
 export const revalidate = 3600; // 1 hour cache
+export const dynamicParams = true;
+
+export async function generateStaticParams() {
+  return [];
+}
 
 async function getExamForSyllabus(slug: string): Promise<any> {
-  const supabase = createAdminClient();
+  const supabase = createPublicClient();
   const cleanSlug = decodeURIComponent(slug).trim();
 
   // 1. Primary lookup by slug

@@ -10,7 +10,6 @@ import { getPublicJobs } from "@/modules/jobs/service";
 import { getPublicExams } from "@/modules/exams/service";
 import { getPublicAdmitCards } from "@/modules/admit-cards/service";
 import { getPublicResults } from "@/modules/results/service";
-import { searchGlobal } from "@/modules/search/service";
 import {
   getTodaysUpdates,
   getComingSoonItems,
@@ -18,10 +17,10 @@ import {
   getOfficialSyllabi,
 } from "@/modules/home/dynamic-sections";
 import { BreakingTicker } from "@/modules/bulletins/components/breaking-ticker";
-import { BulletinCard } from "@/modules/bulletins/components/bulletin-card";
 import { JobListTable } from "@/modules/jobs/components/job-list-table";
 import { ExamListTable } from "@/modules/exams/components/exam-list-table";
 import { HomeHero } from "@/components/home/home-hero";
+import { HomeSearchWrapper } from "@/components/home/home-search-wrapper";
 import { HomeSectionHeader } from "@/components/home/home-section-header";
 import { RightActionPanel } from "@/components/home/right-action-panel";
 import { TodaysUpdatesSection } from "@/components/home/todays-updates-section";
@@ -59,28 +58,7 @@ import {
   Hourglass,
 } from "lucide-react";
 
-interface HomePageProps {
-  searchParams: Promise<{
-    search?: string;
-    q?: string;
-    query?: string;
-    type?: string;
-  }>;
-}
-
-export async function generateMetadata({ searchParams }: HomePageProps): Promise<Metadata> {
-  const params = await searchParams;
-  const rawQuery = (params.search || params.q || params.query || "").trim();
-
-  if (rawQuery) {
-    return constructMetadata({
-      title: `Search: "${rawQuery}" - Government Jobs & Exams`,
-      description: `Search results for "${rawQuery}" across verified Central, State, and PSU recruitment notifications on SuchnaSetu.`,
-      path: `/?search=${encodeURIComponent(rawQuery)}`,
-      noIndex: true, // Prevent indexing search query permutations
-    });
-  }
-
+export async function generateMetadata(): Promise<Metadata> {
   return constructMetadata({
     title: "SuchnaSetu - Government Jobs, Government Exams, Notifications, Answer Keys & Syllabus 2026",
     description: "Verified civic public information aggregator. Access authentic Central & State government job notifications, UPSC, SSC, Railways, PSC exams, syllabus, answer keys, admit cards, and official gazettes.",
@@ -97,16 +75,7 @@ export async function generateMetadata({ searchParams }: HomePageProps): Promise
   });
 }
 
-export default async function HomePage({ searchParams }: HomePageProps) {
-  const params = await searchParams;
-  const rawQuery = (params.search || params.q || params.query || "").trim();
-  const currentType = (params.type || "all") as "all" | "jobs" | "exams" | "news";
-
-  // If a search query is active, execute global search across Jobs, Exams, and News
-  const searchResult = rawQuery
-    ? await searchGlobal(rawQuery, { limitPerType: 12 })
-    : null;
-
+export default async function HomePage() {
   // Concurrent data fetching for homepage editorial and dynamic sections
   const [
     breakingBulletins,
@@ -137,14 +106,6 @@ export default async function HomePage({ searchParams }: HomePageProps) {
     .filter((j) => j.application_end_date && new Date(j.application_end_date).getTime() > Date.now())
     .slice(0, 7);
 
-  const buildTypeUrl = (type: string) => {
-    const q = new URLSearchParams();
-    if (rawQuery) q.set("search", rawQuery);
-    if (type !== "all") q.set("type", type);
-    const qs = q.toString();
-    return qs ? `/?${qs}` : "/";
-  };
-
   const webSiteJsonLd = buildWebSiteJsonLd();
   const orgJsonLd = buildSuchnaSetuOrgJsonLd();
 
@@ -169,180 +130,9 @@ export default async function HomePage({ searchParams }: HomePageProps) {
       <HomeHero />
 
       {/* ========================================================================= */}
-      {/* 3. ACTIVE SEARCH RESULTS VIEW (Shown when user searches) */}
+      {/* 3. MAIN EDITORIAL HOMEPAGE + CLIENT SEARCH OVERLAY */}
       {/* ========================================================================= */}
-      {searchResult && (
-        <section className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 space-y-6">
-          {/* Active Search Summary Header */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xs border-l-4 border-[#FE8D01] bg-white p-4 border border-slate-200 shadow-xs">
-            <div>
-              <div className="flex items-center gap-2">
-                <Search className="h-4 w-4 text-[#013089]" />
-                <h2 className="text-lg font-bold text-slate-900 font-heading">
-                  Search Results for &ldquo;{rawQuery}&rdquo;
-                </h2>
-              </div>
-              <p className="text-xs text-slate-600 mt-0.5">
-                Found <span className="font-bold text-slate-900">{searchResult.totalCount}</span> verified notices across Government Jobs, Examinations, and Public News.
-              </p>
-            </div>
-
-            <Link href="/">
-              <Button variant="outline" size="sm" className="gap-1 text-xs font-semibold">
-                <X className="h-3.5 w-3.5" />
-                <span>Clear Search</span>
-              </Button>
-            </Link>
-          </div>
-
-          {/* Section Navigation Tabs */}
-          <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-2">
-            <Link
-              href={buildTypeUrl("all")}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xs transition-colors ${
-                currentType === "all"
-                  ? "bg-[#013089] text-white"
-                  : "bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200"
-              }`}
-            >
-              <span>All Results</span>
-              <span className={`px-1.5 py-0.2 rounded-xs text-[10px] ${currentType === "all" ? "bg-white/20 text-white" : "bg-slate-200 text-slate-800"}`}>
-                {searchResult.totalCount}
-              </span>
-            </Link>
-
-            <Link
-              href={buildTypeUrl("jobs")}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xs transition-colors ${
-                currentType === "jobs"
-                  ? "bg-[#013089] text-white"
-                  : "bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200"
-              }`}
-            >
-              <Briefcase className="h-3.5 w-3.5" />
-              <span>Govt Jobs</span>
-              <span className={`px-1.5 py-0.2 rounded-xs text-[10px] ${currentType === "jobs" ? "bg-white/20 text-white" : "bg-slate-200 text-slate-800"}`}>
-                {searchResult.counts.jobs}
-              </span>
-            </Link>
-
-            <Link
-              href={buildTypeUrl("exams")}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xs transition-colors ${
-                currentType === "exams"
-                  ? "bg-[#013089] text-white"
-                  : "bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200"
-              }`}
-            >
-              <Calendar className="h-3.5 w-3.5" />
-              <span>Examinations</span>
-              <span className={`px-1.5 py-0.2 rounded-xs text-[10px] ${currentType === "exams" ? "bg-white/20 text-white" : "bg-slate-200 text-slate-800"}`}>
-                {searchResult.counts.exams}
-              </span>
-            </Link>
-
-            <Link
-              href={buildTypeUrl("news")}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xs transition-colors ${
-                currentType === "news"
-                  ? "bg-[#013089] text-white"
-                  : "bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200"
-              }`}
-            >
-              <Newspaper className="h-3.5 w-3.5" />
-              <span>Employment News</span>
-              <span className={`px-1.5 py-0.2 rounded-xs text-[10px] ${currentType === "news" ? "bg-white/20 text-white" : "bg-slate-200 text-slate-800"}`}>
-                {searchResult.counts.bulletins}
-              </span>
-            </Link>
-          </div>
-
-          {/* Zero Results State */}
-          {searchResult.totalCount === 0 && (
-            <div className="rounded-xs border border-slate-200 bg-white p-10 text-center space-y-3">
-              <Search className="h-10 w-10 text-slate-400 mx-auto" />
-              <h3 className="text-base font-bold text-slate-900 font-heading">
-                No matching notices found for &ldquo;{rawQuery}&rdquo;
-              </h3>
-              <p className="text-xs text-slate-500 max-w-md mx-auto">
-                Try searching by commission name (<span className="font-semibold text-slate-700">UPSC, SSC, BSSC, RRB, Patna High Court</span>), post type (<span className="font-semibold text-slate-700">Assistant, Constable, Teacher, Engineer</span>), or state (<span className="font-semibold text-slate-700">Bihar, UP, Rajasthan</span>).
-              </p>
-              <div className="flex flex-wrap justify-center gap-2 pt-2">
-                <Link href="/?search=Bihar+Govt+Job">
-                  <Button variant="outline" size="sm" className="text-xs">Bihar Govt Jobs</Button>
-                </Link>
-                <Link href="/?search=UPSC">
-                  <Button variant="outline" size="sm" className="text-xs">UPSC Notices</Button>
-                </Link>
-                <Link href="/?search=Banking">
-                  <Button variant="outline" size="sm" className="text-xs">Banking Jobs</Button>
-                </Link>
-                <Link href="/?search=Patna+High+Court">
-                  <Button variant="outline" size="sm" className="text-xs">Patna High Court</Button>
-                </Link>
-              </div>
-            </div>
-          )}
-
-          {/* Results: Jobs (List View) */}
-          {(currentType === "all" || currentType === "jobs") && searchResult.jobs.length > 0 && (
-            <div className="space-y-3">
-              <div className="section-saffron-bar flex items-center justify-between">
-                <h3 className="text-base font-bold text-slate-900 font-heading">
-                  Government Jobs &amp; Vacancies ({searchResult.counts.jobs})
-                </h3>
-                <Link href={`/jobs?search=${encodeURIComponent(rawQuery)}`} className="text-xs font-bold text-[#013089] hover:underline">
-                  View all in Jobs section &rarr;
-                </Link>
-              </div>
-
-              <JobListTable jobs={searchResult.jobs as any} />
-            </div>
-          )}
-
-          {/* Results: Exams (List View) */}
-          {(currentType === "all" || currentType === "exams") && searchResult.exams.length > 0 && (
-            <div className="space-y-3 pt-4 border-t border-slate-200">
-              <div className="section-saffron-bar flex items-center justify-between">
-                <h3 className="text-base font-bold text-slate-900 font-heading">
-                  Examinations &amp; Schedules ({searchResult.counts.exams})
-                </h3>
-                <Link href={`/exams?search=${encodeURIComponent(rawQuery)}`} className="text-xs font-bold text-[#013089] hover:underline">
-                  View all in Exams section &rarr;
-                </Link>
-              </div>
-
-              <ExamListTable exams={searchResult.exams as any} />
-            </div>
-          )}
-
-          {/* Results: News */}
-          {(currentType === "all" || currentType === "news") && searchResult.bulletins.length > 0 && (
-            <div className="space-y-3 pt-4 border-t border-slate-200">
-              <div className="section-saffron-bar flex items-center justify-between">
-                <h3 className="text-base font-bold text-slate-900 font-heading">
-                  Employment News &amp; Advisories ({searchResult.counts.bulletins})
-                </h3>
-                <Link href={`/news?search=${encodeURIComponent(rawQuery)}`} className="text-xs font-bold text-[#013089] hover:underline">
-                  View all in News desk &rarr;
-                </Link>
-              </div>
-
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-                {searchResult.bulletins.map((bulletin) => (
-                  <BulletinCard key={bulletin.id} bulletin={bulletin} />
-                ))}
-              </div>
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* ========================================================================= */}
-      {/* ========================================================================= */}
-      {/* 4. MAIN EDITORIAL HOMEPAGE (8 Cols Left Feed + 4 Cols Right Action Panel) */}
-      {/* ========================================================================= */}
-      {!searchResult && (
+      <HomeSearchWrapper>
         <section className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
             {/* ----------------------------------------------------------------- */}
@@ -438,7 +228,7 @@ export default async function HomePage({ searchParams }: HomePageProps) {
             </div>
           </div>
         </section>
-      )}
+      </HomeSearchWrapper>
 
 
       {/* ========================================================================= */}

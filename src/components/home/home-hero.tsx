@@ -1,5 +1,6 @@
 "use client";
 
+import React from "react";
 import Link from "next/link";
 import { useLanguage } from "@/lib/i18n/context";
 import { getLocalizedStateName } from "@/lib/i18n/config";
@@ -26,7 +27,9 @@ export function HomeHero() {
 
           {/* Compact Inline Search */}
           <div className="w-full md:max-w-xl">
-            <SearchBar placeholder={t("hero.search_placeholder")} />
+            <React.Suspense fallback={<div className="h-9 w-full rounded-md border border-slate-200 bg-slate-50" />}>
+              <SearchBar placeholder={t("hero.search_placeholder")} />
+            </React.Suspense>
           </div>
         </div>
 

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { getStateByCode, INDIAN_STATES } from "@/lib/constants/states";
 import { constructMetadata, buildBreadcrumbJsonLd } from "@/lib/seo";
 import { getCanonicalSiteUrl } from "@/lib/constants";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { createPublicClient } from "@/lib/supabase/public";
 import { JobListTable } from "@/modules/jobs/components/job-list-table";
 import { ExamListTable } from "@/modules/exams/components/exam-list-table";
 import { GovJobDetailed } from "@/modules/jobs/types";
@@ -25,7 +25,14 @@ interface StatePageProps {
   }>;
 }
 
-export const dynamic = "force-dynamic";
+export const revalidate = 1800; // 30 minutes ISR cache
+export const dynamicParams = true;
+
+export async function generateStaticParams() {
+  return INDIAN_STATES.map((s) => ({
+    stateCode: s.code.toLowerCase(),
+  }));
+}
 
 export async function generateMetadata({ params }: StatePageProps): Promise<Metadata> {
   const { stateCode } = await params;
@@ -39,7 +46,7 @@ export async function generateMetadata({ params }: StatePageProps): Promise<Meta
     });
   }
 
-  const supabase = createAdminClient();
+  const supabase = createPublicClient();
   const [{ count: jobsCount }, { count: examsCount }] = await Promise.all([
     supabase
       .from("gov_jobs")
@@ -84,7 +91,7 @@ export default async function StatePortalPage({ params }: StatePageProps) {
     notFound();
   }
 
-  const supabase = createAdminClient();
+  const supabase = createPublicClient();
 
   // Fetch published jobs for this state
   const { data: jobs } = await supabase

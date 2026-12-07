@@ -1,7 +1,7 @@
 import { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { createPublicClient } from "@/lib/supabase/public";
 import { constructMetadata, buildGovOrgJsonLd, buildBreadcrumbJsonLd } from "@/lib/seo";
 import { getCanonicalSiteUrl } from "@/lib/constants";
 import { isUuid } from "@/lib/utils";
@@ -29,9 +29,14 @@ interface AuthorityPageProps {
 }
 
 export const revalidate = 1800; // 30 mins cache
+export const dynamicParams = true;
+
+export async function generateStaticParams() {
+  return [];
+}
 
 async function getOrganization(slug: string): Promise<any> {
-  const supabase = createAdminClient();
+  const supabase = createPublicClient();
   const cleanSlug = decodeURIComponent(slug).trim().toLowerCase();
 
   // 1. Primary lookup by slug
@@ -78,7 +83,7 @@ export async function generateMetadata({ params }: AuthorityPageProps): Promise<
     });
   }
 
-  const supabase = createAdminClient();
+  const supabase = createPublicClient();
   const [{ count: jobsCount }, { count: examsCount }] = await Promise.all([
     supabase
       .from("gov_jobs")
@@ -123,7 +128,7 @@ export default async function AuthorityProfilePage({ params }: AuthorityPageProp
     notFound();
   }
 
-  const supabase = createAdminClient();
+  const supabase = createPublicClient();
 
   // Fetch active jobs under this organization
   const { data: jobs } = await supabase

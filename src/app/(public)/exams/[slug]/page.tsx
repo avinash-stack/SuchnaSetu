@@ -4,25 +4,24 @@ import { getPublicExamBySlug } from "@/modules/exams/service";
 import { constructMetadata, buildGovExamJsonLd, buildBreadcrumbJsonLd, buildFaqJsonLd } from "@/lib/seo";
 import { getCanonicalSiteUrl } from "@/lib/constants";
 import { resolveLocalizedExam } from "@/lib/i18n/localize";
-import { LanguageCode } from "@/lib/i18n/config";
 import { ExamDetailView } from "@/modules/exams/components/exam-detail-view";
 import { generateVerifiedExamFaqs } from "@/modules/exams/utils/generate-exam-faqs";
 
 export const revalidate = 300; // 5 minutes cache for high performance & instant mobile rendering
+export const dynamicParams = true;
+
+export async function generateStaticParams() {
+  return [];
+}
 
 interface ExamDetailPageProps {
   params: Promise<{
     slug: string;
   }>;
-  searchParams?: Promise<{
-    lang?: string;
-  }>;
 }
 
-export async function generateMetadata({ params, searchParams }: ExamDetailPageProps): Promise<Metadata> {
+export async function generateMetadata({ params }: ExamDetailPageProps): Promise<Metadata> {
   const { slug } = await params;
-  const sParams = searchParams ? await searchParams : {};
-  const requestedLang = (sParams.lang as LanguageCode) || "en";
   const rawExam = await getPublicExamBySlug(slug);
 
   if (!rawExam) {
@@ -33,8 +32,6 @@ export async function generateMetadata({ params, searchParams }: ExamDetailPageP
   }
 
   const translations = (rawExam.translations || []) as any[];
-  const hasGenuineRequestedTranslation = requestedLang === "en" || translations.some((t) => t.language_code === requestedLang);
-  const isUntranslatedParameterRequest = requestedLang !== "en" && !hasGenuineRequestedTranslation;
 
   // Build authentic available languages dictionary only for genuine translations
   const availableLanguages: Record<string, string> = {};
@@ -44,7 +41,7 @@ export async function generateMetadata({ params, searchParams }: ExamDetailPageP
     }
   });
 
-  const exam = resolveLocalizedExam(rawExam, requestedLang);
+  const exam = resolveLocalizedExam(rawExam, "en");
   const orgName = exam.organization?.name || "Official Examination Authority";
   const orgAcronym = exam.organization?.acronym || "";
 
@@ -55,7 +52,6 @@ export async function generateMetadata({ params, searchParams }: ExamDetailPageP
       `Official examination schedule, syllabus, and pattern for ${exam.title} conducted by ${orgName}. Check exam dates, admit card release, answer key, and eligibility.`,
     path: `/exams/${rawExam.slug}`,
     canonicalPath: `/exams/${rawExam.slug}`,
-    noIndex: isUntranslatedParameterRequest, // Prevent Google from indexing untranslated parameter fallback URLs
     availableLanguages: Object.keys(availableLanguages).length > 0 ? availableLanguages : undefined,
     keywords: [
       `${exam.title} 2026`,

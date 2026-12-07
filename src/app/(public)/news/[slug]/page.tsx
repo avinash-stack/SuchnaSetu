@@ -11,14 +11,9 @@ import { NewsHeader } from "@/modules/news/components/news-header";
 import { NewsArticleView } from "@/modules/news/components/news-article-view";
 import { constructMetadata, buildNewsArticleJsonLd, buildBreadcrumbJsonLd } from "@/lib/seo";
 
-import { getRequestedLanguage } from "@/lib/i18n/server";
-
 interface NewsArticlePageProps {
   params: Promise<{
     slug: string;
-  }>;
-  searchParams?: Promise<{
-    lang?: string;
   }>;
 }
 
@@ -66,10 +61,8 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   });
 }
 
-export default async function NewsArticleDetailPage({ params, searchParams }: NewsArticlePageProps) {
+export default async function NewsArticleDetailPage({ params }: NewsArticlePageProps) {
   const { slug } = await params;
-  const sParams = searchParams ? await searchParams : {};
-  const requestedLang = await getRequestedLanguage(sParams);
 
   const resolved = await resolveArticleBySlug(slug);
 
@@ -91,7 +84,7 @@ export default async function NewsArticleDetailPage({ params, searchParams }: Ne
   const rawArticle = resolved.article;
 
   const [{ article, isTranslated, originalLang }, relatedArticles] = await Promise.all([
-    getOrTranslateNewsArticle(rawArticle, requestedLang),
+    getOrTranslateNewsArticle(rawArticle, "en"),
     fetchRelatedArticles(rawArticle.id, rawArticle.category_slug, 4),
   ]);
 
@@ -105,7 +98,7 @@ export default async function NewsArticleDetailPage({ params, searchParams }: Ne
   const jsonLd = buildNewsArticleJsonLd({
     title: article.title,
     description: article.summary,
-    url: `/news/${article.slug}${requestedLang === "hi" ? "?lang=hi" : ""}`,
+    url: `/news/${article.slug}`,
     imageUrl: article.image_url,
     datePublished: article.published_at,
     dateModified: article.updated_at,
@@ -135,7 +128,7 @@ export default async function NewsArticleDetailPage({ params, searchParams }: Ne
         <main>
           <NewsArticleView
             article={articleWithRelated}
-            lang={requestedLang}
+            lang="en"
             isTranslated={isTranslated}
             originalLang={originalLang}
           />

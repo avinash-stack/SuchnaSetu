@@ -4,26 +4,24 @@ import { getPublicJobBySlug } from "@/modules/jobs/service";
 import { constructMetadata, buildJobPostingJsonLd, buildBreadcrumbJsonLd, buildFaqJsonLd } from "@/lib/seo";
 import { getCanonicalSiteUrl } from "@/lib/constants";
 import { resolveLocalizedJob } from "@/lib/i18n/localize";
-import { LanguageCode } from "@/lib/i18n/config";
 import { JobDetailView } from "@/modules/jobs/components/job-detail-view";
 import { generateVerifiedJobFaqs } from "@/modules/jobs/utils/generate-job-faqs";
-import { translateJobNotice } from "@/modules/translation/service";
 
 export const revalidate = 300; // 5 minutes cache for high performance & instant mobile rendering
+export const dynamicParams = true;
+
+export async function generateStaticParams() {
+  return [];
+}
 
 interface JobDetailPageProps {
   params: Promise<{
     slug: string;
   }>;
-  searchParams?: Promise<{
-    lang?: string;
-  }>;
 }
 
-export async function generateMetadata({ params, searchParams }: JobDetailPageProps): Promise<Metadata> {
+export async function generateMetadata({ params }: JobDetailPageProps): Promise<Metadata> {
   const { slug } = await params;
-  const sParams = searchParams ? await searchParams : {};
-  const requestedLang = (sParams.lang as LanguageCode) || "en";
   const rawJob = await getPublicJobBySlug(slug);
 
   if (!rawJob) {
@@ -33,15 +31,7 @@ export async function generateMetadata({ params, searchParams }: JobDetailPagePr
     });
   }
 
-  let jobToLocalize = rawJob;
-  if (requestedLang === "hi") {
-    const { job: translatedJob } = await translateJobNotice(rawJob, "hi");
-    jobToLocalize = translatedJob;
-  }
-
-  const translations = (jobToLocalize.translations || []) as any[];
-  const hasGenuineRequestedTranslation = requestedLang === "en" || translations.some((t) => t.language_code === requestedLang);
-  const isUntranslatedParameterRequest = requestedLang !== "en" && !hasGenuineRequestedTranslation;
+  const translations = (rawJob.translations || []) as any[];
 
   // Build authentic available languages dictionary only for genuine translations
   const availableLanguages: Record<string, string> = {};
@@ -51,7 +41,7 @@ export async function generateMetadata({ params, searchParams }: JobDetailPagePr
     }
   });
 
-  const job = resolveLocalizedJob(jobToLocalize, requestedLang);
+  const job = resolveLocalizedJob(rawJob, "en");
   const orgName = job.organization?.name || "Government Authority";
   const orgAcronym = job.organization?.acronym || "";
   const postCount = job.total_vacancies ? ` (${job.total_vacancies} Posts)` : "";
@@ -63,7 +53,6 @@ export async function generateMetadata({ params, searchParams }: JobDetailPagePr
       `Official recruitment notice for ${job.total_vacancies || "multiple"} vacancies by ${orgName}. Check eligibility, online application dates, selection process, and official gazette notification.`,
     path: `/jobs/${rawJob.slug}`,
     canonicalPath: `/jobs/${rawJob.slug}`,
-    noIndex: isUntranslatedParameterRequest, // Prevent Google from indexing untranslated parameter fallback URLs
     availableLanguages: Object.keys(availableLanguages).length > 0 ? availableLanguages : undefined,
     keywords: [
       `${job.title} 2026`,
@@ -75,33 +64,20 @@ export async function generateMetadata({ params, searchParams }: JobDetailPagePr
   });
 }
 
-export default async function PublicJobDetailPage({ params, searchParams }: JobDetailPageProps) {
+export default async function PublicJobDetailPage({ params }: JobDetailPageProps) {
   const { slug } = await params;
-  const resolvedSearchParams = searchParams ? await searchParams : {};
-  const requestedLang = resolvedSearchParams?.lang || "en";
 
-  const rawJob = await getPublicJobBySlug(slug);
+  const job = await getPublicJobBySlug(slug);
 
-  if (!rawJob) {
+  if (!job) {
     notFound();
   }
-
-  let job = rawJob;
-  if (requestedLang === "hi") {
-    const { job: translatedJob } = await translateJobNotice(rawJob, "hi");
-    job = translatedJob;
-  }
-
-  const translations = job.translations || [];
-  const hasRequestedTranslation = requestedLang === "en" || translations.some((t) => t.language_code === requestedLang);
-  const isUntranslatedParam = requestedLang !== "en" && !hasRequestedTranslation;
 
   const org = job.organization;
   const baseUrl = getCanonicalSiteUrl();
 
-  // Structured JobPosting schema (only emitted for canonical and genuine translated pages)
-  const jobPostingJsonLd = !isUntranslatedParam
-    ? buildJobPostingJsonLd({
+  // Structured JobPosting schema
+  const jobPostingJsonLd = buildJobPostingJsonLd({
         title: `${job.title} (${org?.acronym || org?.name || "Govt"})`,
         description: job.summary || `${job.title} official recruitment notification by ${org?.name || "Government of India"}.`,
         url: `${baseUrl}/jobs/${job.slug}`,
@@ -119,8 +95,7 @@ export default async function PublicJobDetailPage({ params, searchParams }: JobD
         educationRequirements: job.eligibility?.education_qualification || job.qualification_summary || job.qualification?.name,
         experienceRequirements: job.eligibility?.experience_details,
         directApplyUrl: job.official_apply_url,
-      })
-    : null;
+      });
 
   // Structured Breadcrumbs schema
   const breadcrumbs = [
