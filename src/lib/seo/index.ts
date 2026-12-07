@@ -1,6 +1,9 @@
 import { Metadata } from "next";
 import { SITE_CONFIG, getCanonicalSiteUrl } from "@/lib/constants";
 import { getStateByCode } from "@/lib/constants/states";
+import { decodeHtmlEntities } from "@/lib/utils";
+
+export { decodeHtmlEntities };
 
 interface MetadataProps {
   title?: string;
@@ -336,25 +339,90 @@ export function parseSalaryQuantitativeValue({
 }
 
 /**
- * Helper to decode HTML entities in titles and descriptions for structured data
+ * Detects malformed slugs generated from undecoded HTML entities or test/machine placeholders.
  */
-export function decodeHtmlEntities(text: string): string {
-  if (!text) return "";
-  return text
-    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(dec))
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&#8217;/g, "'")
-    .replace(/&#8216;/g, "'")
-    .replace(/&#8220;/g, '"')
-    .replace(/&#8221;/g, '"')
-    .replace(/&#8211;/g, "-")
-    .replace(/&#8212;/g, "—")
-    .trim();
+export function isMalformedEntitySlug(slug?: string | null): boolean {
+  if (!slug || typeof slug !== "string") return true;
+  const trimmed = slug.trim().toLowerCase();
+  if (!trimmed) return true;
+  return (
+    /(?:^|-)039(?:-|$)/.test(trimmed) ||
+    /821[6789]s?(?:-|$)/.test(trimmed) ||
+    /^(?:mock|test)-/.test(trimmed) ||
+    /^\d+_[a-z0-9_]+$/i.test(trimmed)
+  );
+}
+
+/**
+ * Identifies non-recruitment administrative notices (e.g., court cause lists, petition deletions,
+ * bench roster changes, helpline directories, or raw file sizes) that should not be indexed as jobs/syllabi.
+ */
+export function isNonRecruitmentAdministrativeNotice(
+  title?: string | null,
+  slug?: string | null
+): boolean {
+  if (slug && isMalformedEntitySlug(slug)) {
+    return true;
+  }
+
+  const cleanTitle = decodeHtmlEntities(title);
+  if (!cleanTitle) return true;
+
+  return (
+    /^\d+_[A-Z0-9_]+$/i.test(cleanTitle) ||
+    /^(english|hindi)\s*\(\d+\s*kb\)$/i.test(cleanTitle) ||
+    /helpline\s+numbers?\s+of\s+court/i.test(cleanTitle) ||
+    /deletion\s+of\s+(?:review|curative|petitions?|cases?)/i.test(cleanTitle) ||
+    /listed\s+by\s+circulation/i.test(cleanTitle) ||
+    /change\s+in\s+(?:hon'?ble\s+)?(?:the\s+)?chief\s+justice/i.test(cleanTitle) ||
+    /\b(?:cause\s+list|sitting\s+list|constitution\s+of\s+bench|special\s+bench)\b/i.test(cleanTitle)
+  );
+}
+
+/**
+ * Identifies job-module entries that are lifecycle notices (admit card download link, answer key,
+ * or result slip) without recruitment vacancies so we emit GovernmentPermit instead of JobPosting.
+ */
+export function isNonJobLifecycleNotice(
+  title?: string | null,
+  totalVacancies?: number | null,
+  slug?: string | null
+): boolean {
+  if (isNonRecruitmentAdministrativeNotice(title, slug)) {
+    return true;
+  }
+  if (totalVacancies && totalVacancies > 0) {
+    return false;
+  }
+  const cleanTitle = decodeHtmlEntities(title);
+  return /^(?:link\s+to\s+download\s+admit\s+card|change\s+in\s+answer\s+key|admit\s+card\b|answer\s+key\b|written\s+examination\s+results?\b)/i.test(
+    cleanTitle
+  );
+}
+
+/**
+ * Checks whether an exam record holds real syllabus/pattern data (and is not administrative noise)
+ * before indexing it as a standalone Syllabus page.
+ */
+export function hasMeaningfulSyllabusContent(exam: {
+  title?: string | null;
+  slug?: string | null;
+  syllabus_summary?: string | null;
+  pattern_description?: string | null;
+  marking_scheme?: string | null;
+}): boolean {
+  if (isNonRecruitmentAdministrativeNotice(exam.title, exam.slug)) {
+    return false;
+  }
+
+  const hasSummary =
+    typeof exam.syllabus_summary === "string" && exam.syllabus_summary.trim().length >= 25;
+  const hasPattern =
+    typeof exam.pattern_description === "string" && exam.pattern_description.trim().length >= 25;
+  const hasMarking =
+    typeof exam.marking_scheme === "string" && exam.marking_scheme.trim().length >= 3;
+
+  return hasSummary || hasPattern || hasMarking;
 }
 
 /**
@@ -399,9 +467,10 @@ export function buildJobPostingJsonLd({
   directApplyUrl?: string | null;
 }): Record<string, any> | null {
   const cleanTitle = decodeHtmlEntities(title);
+  const slugFromUrl = url.split("/").filter(Boolean).pop();
 
-  // Exclude raw machine codes / non-job filenames from emitting invalid JobPosting schema
-  if (/^\d+_[A-Z0-9_]+$/i.test(cleanTitle.trim()) || /^(english|hindi)\s*\(\d+\s*kb\)$/i.test(cleanTitle.trim())) {
+  // Exclude raw machine codes, administrative court notices, and lifecycle slips without vacancies
+  if (isNonJobLifecycleNotice(cleanTitle, totalVacancies, slugFromUrl)) {
     return null;
   }
 
@@ -443,7 +512,7 @@ export function buildJobPostingJsonLd({
     } catch {}
   }
 
-  // Format validThrough: If missing or null, calculate safe 30-day window from datePosted for active postings
+  // Only emit validThrough when an explicit closing date exists in the record (never invent synthetic dates)
   let formattedValidThrough: string | undefined = undefined;
   if (validThrough) {
     try {
@@ -451,12 +520,6 @@ export function buildJobPostingJsonLd({
       if (!isNaN(parsedDate.getTime())) {
         formattedValidThrough = parsedDate.toISOString();
       }
-    } catch {}
-  } else if (formattedDatePosted) {
-    try {
-      const postedTime = new Date(formattedDatePosted).getTime();
-      const defaultExpiry = new Date(postedTime + 30 * 86400000);
-      formattedValidThrough = defaultExpiry.toISOString();
     } catch {}
   }
 

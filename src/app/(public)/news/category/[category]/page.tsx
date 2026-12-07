@@ -40,10 +40,6 @@ export async function generateMetadata({ params }: CategoryPageProps): Promise<M
     description: `Latest verified news, policy decisions, and national developments in ${category.name}.`,
     path: `/news/category/${category.slug}`,
     canonicalPath: `/news/category/${category.slug}`,
-    availableLanguages: {
-      en: `https://suchnasetu.in/news/category/${category.slug}`,
-      hi: `https://suchnasetu.in/news/category/${category.slug}?lang=hi`,
-    },
     manifest: "/news/manifest.webmanifest",
   });
 }

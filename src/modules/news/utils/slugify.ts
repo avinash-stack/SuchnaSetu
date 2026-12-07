@@ -1,9 +1,11 @@
 import crypto from "crypto";
+import { decodeHtmlEntities } from "@/lib/utils";
 
 export function generateNewsSlug(title: string, dateStr?: string): string {
-  const base = title
+  const decodedTitle = decodeHtmlEntities(title);
+  const base = decodedTitle
     .toLowerCase()
-    .trim()
+    .replace(/['’`]/g, "")
     .replace(/[^\w\s-]/g, "")
     .replace(/[\s_-]+/g, "-")
     .replace(/^-+|-+$/g, "")
@@ -15,7 +17,7 @@ export function generateNewsSlug(title: string, dateStr?: string): string {
     .digest("hex")
     .slice(0, 6);
 
-  return `${base}-${hash}`;
+  return `${base || "update"}-${hash}`;
 }
 
 export function computeContentHash(title: string, contentOrSummary: string): string {

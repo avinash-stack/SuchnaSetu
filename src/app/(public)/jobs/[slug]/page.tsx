@@ -1,7 +1,14 @@
 import { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getPublicJobBySlug } from "@/modules/jobs/service";
-import { constructMetadata, buildJobPostingJsonLd, buildBreadcrumbJsonLd, buildFaqJsonLd } from "@/lib/seo";
+import {
+  constructMetadata,
+  buildJobPostingJsonLd,
+  buildGovNoticeJsonLd,
+  buildBreadcrumbJsonLd,
+  buildFaqJsonLd,
+  isNonRecruitmentAdministrativeNotice,
+} from "@/lib/seo";
 import { getCanonicalSiteUrl } from "@/lib/constants";
 import { resolveLocalizedJob } from "@/lib/i18n/localize";
 import { JobDetailView } from "@/modules/jobs/components/job-detail-view";
@@ -28,23 +35,15 @@ export async function generateMetadata({ params }: JobDetailPageProps): Promise<
     return constructMetadata({
       title: "Notice Not Found",
       description: "The requested official notice could not be found.",
+      noIndex: true,
     });
   }
-
-  const translations = (rawJob.translations || []) as any[];
-
-  // Build authentic available languages dictionary only for genuine translations
-  const availableLanguages: Record<string, string> = {};
-  translations.forEach((t) => {
-    if (t.language_code && t.language_code !== "en") {
-      availableLanguages[t.language_code] = `${getCanonicalSiteUrl()}/jobs/${rawJob.slug}?lang=${t.language_code}`;
-    }
-  });
 
   const job = resolveLocalizedJob(rawJob, "en");
   const orgName = job.organization?.name || "Government Authority";
   const orgAcronym = job.organization?.acronym || "";
   const postCount = job.total_vacancies ? ` (${job.total_vacancies} Posts)` : "";
+  const shouldNoIndex = isNonRecruitmentAdministrativeNotice(rawJob.title, rawJob.slug);
 
   return constructMetadata({
     title: job.meta_title || `${job.title} Recruitment 2026${postCount} - ${orgAcronym || orgName}`,
@@ -53,7 +52,7 @@ export async function generateMetadata({ params }: JobDetailPageProps): Promise<
       `Official recruitment notice for ${job.total_vacancies || "multiple"} vacancies by ${orgName}. Check eligibility, online application dates, selection process, and official gazette notification.`,
     path: `/jobs/${rawJob.slug}`,
     canonicalPath: `/jobs/${rawJob.slug}`,
-    availableLanguages: Object.keys(availableLanguages).length > 0 ? availableLanguages : undefined,
+    noIndex: shouldNoIndex,
     keywords: [
       `${job.title} 2026`,
       `${orgAcronym || orgName} Recruitment 2026`,
@@ -76,7 +75,7 @@ export default async function PublicJobDetailPage({ params }: JobDetailPageProps
   const org = job.organization;
   const baseUrl = getCanonicalSiteUrl();
 
-  // Structured JobPosting schema
+  // Structured JobPosting schema (falls back to GovernmentPermit for admit-card / answer-key / administrative notices)
   const jobPostingJsonLd = buildJobPostingJsonLd({
         title: `${job.title} (${org?.acronym || org?.name || "Govt"})`,
         description: job.summary || `${job.title} official recruitment notification by ${org?.name || "Government of India"}.`,
@@ -97,6 +96,17 @@ export default async function PublicJobDetailPage({ params }: JobDetailPageProps
         directApplyUrl: job.official_apply_url,
       });
 
+  const primaryJsonLd =
+    jobPostingJsonLd ||
+    buildGovNoticeJsonLd({
+      title: job.title,
+      description: job.summary || `${job.title} official notice issued by ${org?.name || "Government of India"}.`,
+      url: `${baseUrl}/jobs/${job.slug}`,
+      organizationName: org?.name || "Government of India",
+      datePublished: job.published_at,
+      dateModified: job.updated_at,
+    });
+
   // Structured Breadcrumbs schema
   const breadcrumbs = [
     { name: "Home", url: "/" },
@@ -113,10 +123,10 @@ export default async function PublicJobDetailPage({ params }: JobDetailPageProps
   return (
     <>
       {/* Inject Google Search Central Structured Data */}
-      {jobPostingJsonLd && (
+      {primaryJsonLd && (
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(jobPostingJsonLd) }}
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(primaryJsonLd) }}
         />
       )}
       <script

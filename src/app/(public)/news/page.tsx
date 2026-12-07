@@ -16,10 +16,6 @@ export async function generateMetadata(): Promise<Metadata> {
       "Direct verified reporting on national developments, education reforms, cabinet decisions, government policies, state circulars, and civic advisories.",
     path: "/news",
     canonicalPath: "/news",
-    availableLanguages: {
-      en: "https://suchnasetu.in/news",
-      hi: "https://suchnasetu.in/news?lang=hi",
-    },
     manifest: "/news/manifest.webmanifest",
   });
 }

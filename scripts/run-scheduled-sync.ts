@@ -4,6 +4,7 @@ import { createAdminClient } from "../src/lib/supabase/admin";
 import { runNewsIngestionPipeline } from "../src/modules/news/services/ingestion-service";
 import { BatchOrchestrator } from "../src/modules/ingestion/core/batch-orchestrator";
 import { recoverStaleImportJobs } from "../src/modules/ingestion/core/recovery";
+import { submitIndexNowUrls } from "../src/lib/seo/indexnow";
 
 // 1. Load environment variables from .env.local if present and not already defined in process.env
 const envLocalPath = path.resolve(process.cwd(), ".env.local");
@@ -96,6 +97,16 @@ async function triggerCacheRevalidation(paths?: string[]) {
       }
     } catch (err: any) {
       console.warn("⚠️ Failed to trigger cache revalidation:", err?.message || err);
+    }
+  }
+
+  const submittedPaths = (paths || []).filter(
+    (p): p is string => Boolean(p) && !p.includes("sitemap")
+  );
+  if (submittedPaths.length > 0) {
+    const ok = await submitIndexNowUrls(appUrl, submittedPaths);
+    if (ok) {
+      console.log(`📣 IndexNow ping succeeded for ${submittedPaths.length} path(s).`);
     }
   }
 }

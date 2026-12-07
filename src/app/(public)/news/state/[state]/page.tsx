@@ -29,10 +29,6 @@ export async function generateMetadata({ params }: StateNewsPageProps): Promise<
     description: `Latest verified news, state government announcements, cabinet decisions, and local updates from ${stateName}.`,
     path: `/news/state/${rawState.toLowerCase()}`,
     canonicalPath: `/news/state/${rawState.toLowerCase()}`,
-    availableLanguages: {
-      en: `https://suchnasetu.in/news/state/${rawState.toLowerCase()}`,
-      hi: `https://suchnasetu.in/news/state/${rawState.toLowerCase()}?lang=hi`,
-    },
     manifest: "/news/manifest.webmanifest",
   });
 }

@@ -3,7 +3,12 @@ import { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { createPublicClient } from "@/lib/supabase/public";
-import { constructMetadata, buildSyllabusJsonLd, buildBreadcrumbJsonLd } from "@/lib/seo";
+import {
+  constructMetadata,
+  buildSyllabusJsonLd,
+  buildBreadcrumbJsonLd,
+  hasMeaningfulSyllabusContent,
+} from "@/lib/seo";
 import { getCanonicalSiteUrl } from "@/lib/constants";
 import { isUuid } from "@/lib/utils";
 import {
@@ -80,17 +85,20 @@ export async function generateMetadata({ params }: SyllabusDetailPageProps): Pro
     return constructMetadata({
       title: "Syllabus Not Found",
       description: "The requested syllabus document could not be found.",
+      noIndex: true,
     });
   }
 
   const org = exam.organization;
   const title = `${exam.title} Syllabus 2026 - Exam Pattern & Marking Scheme`;
   const description = `Official syllabus and examination scheme for ${exam.title} conducted by ${org?.name || "Official Body"}. Includes subject-wise curriculum, marks distribution, time duration, and negative marking rules.`;
+  const shouldNoIndex = !hasMeaningfulSyllabusContent(exam);
 
   return constructMetadata({
     title,
     description,
     path: `/syllabus/${exam.slug || exam.id}`,
+    noIndex: shouldNoIndex,
     keywords: [
       `${exam.title} Syllabus 2026`,
       `${org?.acronym || ""} Exam Pattern`,

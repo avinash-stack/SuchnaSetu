@@ -31,8 +31,19 @@ async function handleRevalidate(request: NextRequest) {
       revalidatePath(pathParam);
       revalidatedPaths.push(pathParam);
     } else {
-      // Revalidate primary public landing and aggregator feeds
-      const defaultPaths = ["/", "/jobs", "/exams", "/news", "/sitemap.xml"];
+      // Revalidate primary public landing, aggregator feeds, and sitemap index/sections
+      const defaultPaths = [
+        "/",
+        "/jobs",
+        "/exams",
+        "/news",
+        "/llms.txt",
+        "/sitemap.xml",
+        "/sitemaps/core.xml",
+        "/sitemaps/jobs.xml",
+        "/sitemaps/exams.xml",
+        "/sitemaps/news.xml",
+      ];
       for (const p of defaultPaths) {
         revalidatePath(p);
         revalidatedPaths.push(p);

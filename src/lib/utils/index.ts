@@ -88,17 +88,53 @@ export function formatNumber(num?: number | null): string {
   }
 }
 
+const NAMED_HTML_ENTITIES: Record<string, string> = {
+  "&amp;": "&",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&quot;": '"',
+  "&apos;": "'",
+  "&nbsp;": " ",
+  "&rsquo;": "'",
+  "&lsquo;": "'",
+  "&rdquo;": '"',
+  "&ldquo;": '"',
+  "&ndash;": "-",
+  "&mdash;": "—",
+};
+
 /**
- * Convert string into URL-friendly slug
+ * Decodes numeric (decimal/hex) and common named HTML entities cleanly.
+ */
+export function decodeHtmlEntities(text?: string | null): string {
+  if (!text) return "";
+  return text
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const code = parseInt(dec, 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : _;
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : _;
+    })
+    .replace(/&(?:amp|lt|gt|quot|apos|nbsp|rsquo|lsquo|rdquo|ldquo|ndash|mdash);/gi, (match) => {
+      return NAMED_HTML_ENTITIES[match.toLowerCase()] ?? match;
+    })
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Convert string into URL-friendly slug after decoding HTML entities.
  */
 export function slugify(text: string): string {
-  return text
-    .toString()
+  return decodeHtmlEntities(text.toString())
     .toLowerCase()
-    .trim()
+    .replace(/['’`]/g, "")
     .replace(/\s+/g, "-")
     .replace(/[^\w-]+/g, "")
-    .replace(/--+/g, "-");
+    .replace(/--+/g, "-")
+    .replace(/^-+|-+$/g, "");
 }
 
 /**

@@ -9,7 +9,12 @@ import {
 import { getOrTranslateNewsArticle } from "@/modules/news/services/translation-service";
 import { NewsHeader } from "@/modules/news/components/news-header";
 import { NewsArticleView } from "@/modules/news/components/news-article-view";
-import { constructMetadata, buildNewsArticleJsonLd, buildBreadcrumbJsonLd } from "@/lib/seo";
+import {
+  constructMetadata,
+  buildNewsArticleJsonLd,
+  buildBreadcrumbJsonLd,
+  isMalformedEntitySlug,
+} from "@/lib/seo";
 
 interface NewsArticlePageProps {
   params: Promise<{
@@ -46,6 +51,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   }
 
   const rawArticle = resolved.article;
+  const shouldNoIndex = isMalformedEntitySlug(rawArticle.slug) || !rawArticle.summary?.trim();
 
   return constructMetadata({
     title: `${rawArticle.title} | SuchnaSetu News`,
@@ -53,10 +59,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
     path: `/news/${rawArticle.slug}`,
     canonicalPath: `/news/${rawArticle.slug}`,
     image: rawArticle.image_url || undefined,
-    availableLanguages: {
-      en: `https://suchnasetu.in/news/${rawArticle.slug}`,
-      hi: `https://suchnasetu.in/news/${rawArticle.slug}?lang=hi`,
-    },
+    noIndex: shouldNoIndex,
     manifest: "/news/manifest.webmanifest",
   });
 }

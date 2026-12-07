@@ -1,7 +1,14 @@
 import { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getPublicExamBySlug } from "@/modules/exams/service";
-import { constructMetadata, buildGovExamJsonLd, buildBreadcrumbJsonLd, buildFaqJsonLd } from "@/lib/seo";
+import {
+  constructMetadata,
+  buildGovExamJsonLd,
+  buildGovNoticeJsonLd,
+  buildBreadcrumbJsonLd,
+  buildFaqJsonLd,
+  isNonRecruitmentAdministrativeNotice,
+} from "@/lib/seo";
 import { getCanonicalSiteUrl } from "@/lib/constants";
 import { resolveLocalizedExam } from "@/lib/i18n/localize";
 import { ExamDetailView } from "@/modules/exams/components/exam-detail-view";
@@ -28,22 +35,14 @@ export async function generateMetadata({ params }: ExamDetailPageProps): Promise
     return constructMetadata({
       title: "Examination Not Found",
       description: "The requested official examination schedule could not be found.",
+      noIndex: true,
     });
   }
-
-  const translations = (rawExam.translations || []) as any[];
-
-  // Build authentic available languages dictionary only for genuine translations
-  const availableLanguages: Record<string, string> = {};
-  translations.forEach((t) => {
-    if (t.language_code && t.language_code !== "en") {
-      availableLanguages[t.language_code] = `${getCanonicalSiteUrl()}/exams/${rawExam.slug}?lang=${t.language_code}`;
-    }
-  });
 
   const exam = resolveLocalizedExam(rawExam, "en");
   const orgName = exam.organization?.name || "Official Examination Authority";
   const orgAcronym = exam.organization?.acronym || "";
+  const shouldNoIndex = isNonRecruitmentAdministrativeNotice(rawExam.title, rawExam.slug);
 
   return constructMetadata({
     title: exam.meta_title || `${exam.title} 2026 - Notification, Syllabus, Admit Card & Result | ${orgAcronym || orgName}`,
@@ -52,7 +51,7 @@ export async function generateMetadata({ params }: ExamDetailPageProps): Promise
       `Official examination schedule, syllabus, and pattern for ${exam.title} conducted by ${orgName}. Check exam dates, admit card release, answer key, and eligibility.`,
     path: `/exams/${rawExam.slug}`,
     canonicalPath: `/exams/${rawExam.slug}`,
-    availableLanguages: Object.keys(availableLanguages).length > 0 ? availableLanguages : undefined,
+    noIndex: shouldNoIndex,
     keywords: [
       `${exam.title} 2026`,
       `${orgAcronym || orgName} Exam Date`,
@@ -77,18 +76,27 @@ export default async function PublicExamDetailPage({ params }: ExamDetailPagePro
   const examEndDate = dates.find((d) => d.date_type === "exam_end");
   const baseUrl = getCanonicalSiteUrl();
 
-  const jsonLd = buildGovExamJsonLd({
-    title: `${exam.title} (${org?.acronym || org?.name || "Official"})`,
-    description: exam.description,
-    url: `${baseUrl}/exams/${exam.slug}`,
-    organizationName: org?.name || "Government Authority",
-    startDate: examStartDate?.event_date || exam.published_at,
-    endDate: examEndDate?.event_date,
-    mode: exam.mode,
-    datePublished: exam.published_at,
-    dateModified: exam.updated_at,
-    stateCode: exam.state_code,
-  });
+  const jsonLd = isNonRecruitmentAdministrativeNotice(exam.title, exam.slug)
+    ? buildGovNoticeJsonLd({
+        title: exam.title,
+        description: exam.description || `${exam.title} issued by ${org?.name || "Government Authority"}.`,
+        url: `${baseUrl}/exams/${exam.slug}`,
+        organizationName: org?.name || "Government Authority",
+        datePublished: exam.published_at,
+        dateModified: exam.updated_at,
+      })
+    : buildGovExamJsonLd({
+        title: `${exam.title} (${org?.acronym || org?.name || "Official"})`,
+        description: exam.description,
+        url: `${baseUrl}/exams/${exam.slug}`,
+        organizationName: org?.name || "Government Authority",
+        startDate: examStartDate?.event_date || exam.published_at,
+        endDate: examEndDate?.event_date,
+        mode: exam.mode,
+        datePublished: exam.published_at,
+        dateModified: exam.updated_at,
+        stateCode: exam.state_code,
+      });
 
   const breadcrumbs = [
     { name: "Home", url: "/" },
