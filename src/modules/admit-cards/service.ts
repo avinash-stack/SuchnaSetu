@@ -26,6 +26,7 @@ export interface GetAdmitCardsParams {
   stateCode?: string;
   limit?: number;
   page?: number;
+  includeCount?: boolean;
 }
 
 const fetchPublicAdmitCardsUncached = async (params: GetAdmitCardsParams = {}): Promise<{
@@ -34,14 +35,19 @@ const fetchPublicAdmitCardsUncached = async (params: GetAdmitCardsParams = {}): 
   totalPages: number;
 }> => {
   const supabase = createPublicClient();
-  const limit = params.limit || 20;
-  const page = params.page || 1;
+  const limit = Math.max(1, Math.min(50, params.limit || 20));
+  const page = Math.max(1, params.page || 1);
   const offset = (page - 1) * limit;
+  const includeCount = params.includeCount !== false;
 
   // Query verified exams with official candidate links
   let examQuery = (supabase.from("gov_exams") as any)
-    .select("id, title, slug, exam_code, official_website_url, official_notification_url, published_at, status, state_code, organizations(name, acronym, state_code, jurisdiction)", { count: "exact" })
-    .eq("status", "published");
+    .select(
+      "id, title, slug, exam_code, official_website_url, official_notification_url, published_at, status, state_code, organizations(name, acronym, state_code, jurisdiction)",
+      includeCount ? { count: "exact" } : undefined
+    )
+    .eq("status", "published")
+    .is("deleted_at", null);
 
   if (params.stateCode) {
     examQuery = examQuery.eq("state_code", params.stateCode);
@@ -89,7 +95,9 @@ export async function getPublicAdmitCards(params: GetAdmitCardsParams = {}): Pro
   if (!params.search) {
     return unstable_cache(
       () => fetchPublicAdmitCardsUncached(params),
-      [`public-admit-cards-${params.stateCode || "all"}-${params.limit || 20}-${params.page || 1}`],
+      [
+        `public-admit-cards-${params.stateCode || "all"}-${params.limit || 20}-${params.page || 1}-${params.includeCount === false ? "nocount" : "count"}`,
+      ],
       { revalidate: 300, tags: ["exams", "admit-cards"] }
     )();
   }

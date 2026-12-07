@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "next/link";
@@ -35,14 +36,41 @@ export async function generateStaticParams() {
   return [];
 }
 
+const AUTHORITY_ORG_PROJECTION =
+  "id, name, acronym, slug, type, jurisdiction, state_code, website_url";
+
+const AUTHORITY_JOB_PROJECTION = `
+  id,
+  slug,
+  title,
+  total_vacancies,
+  application_end_date,
+  state_code,
+  organization:organizations!inner(id, name, acronym, slug),
+  qualification:qualifications(id, name, slug),
+  state:states_uts(code, name)
+`;
+
+const AUTHORITY_EXAM_PROJECTION = `
+  id,
+  slug,
+  title,
+  exam_code,
+  mode,
+  state_code,
+  organization:organizations!inner(id, name, acronym, slug),
+  state:states_uts(code, name),
+  important_dates:exam_important_dates(id, title, event_date, date_type, display_order)
+`;
+
 async function getOrganization(slug: string): Promise<any> {
   const supabase = createPublicClient();
   const cleanSlug = decodeURIComponent(slug).trim().toLowerCase();
 
-  // 1. Primary lookup by slug
+  // 1. Primary lookup by slug (B-tree index)
   const { data: bySlug } = await supabase
     .from("organizations")
-    .select("*")
+    .select(AUTHORITY_ORG_PROJECTION)
     .eq("slug", cleanSlug)
     .maybeSingle();
 
@@ -51,7 +79,7 @@ async function getOrganization(slug: string): Promise<any> {
   // 2. Secondary lookup by acronym (case-insensitive)
   const { data: byAcronym } = await supabase
     .from("organizations")
-    .select("*")
+    .select(AUTHORITY_ORG_PROJECTION)
     .ilike("acronym", cleanSlug)
     .maybeSingle();
 
@@ -61,7 +89,7 @@ async function getOrganization(slug: string): Promise<any> {
   if (isUuid(cleanSlug)) {
     const { data: byId } = await supabase
       .from("organizations")
-      .select("*")
+      .select(AUTHORITY_ORG_PROJECTION)
       .eq("id", cleanSlug)
       .maybeSingle();
 
@@ -71,11 +99,47 @@ async function getOrganization(slug: string): Promise<any> {
   return null;
 }
 
+/**
+ * Deduplicated per-request authority profile data shared by generateMetadata() and AuthorityProfilePage.
+ */
+const getAuthorityPageData = cache(async (slug: string) => {
+  const org = await getOrganization(slug);
+  if (!org) return null;
+
+  const supabase = createPublicClient();
+  const [jobsRes, examsRes] = await Promise.all([
+    supabase
+      .from("gov_jobs")
+      .select(AUTHORITY_JOB_PROJECTION, { count: "exact" })
+      .eq("organization_id", org.id)
+      .eq("status", "published")
+      .is("deleted_at", null)
+      .order("published_at", { ascending: false })
+      .limit(50),
+    supabase
+      .from("gov_exams")
+      .select(AUTHORITY_EXAM_PROJECTION, { count: "exact" })
+      .eq("organization_id", org.id)
+      .eq("status", "published")
+      .is("deleted_at", null)
+      .order("published_at", { ascending: false })
+      .limit(50),
+  ]);
+
+  return {
+    org,
+    jobs: (jobsRes.data || []) as any[],
+    jobsCount: jobsRes.count ?? (jobsRes.data?.length || 0),
+    exams: (examsRes.data || []) as any[],
+    examsCount: examsRes.count ?? (examsRes.data?.length || 0),
+  };
+});
+
 export async function generateMetadata({ params }: AuthorityPageProps): Promise<Metadata> {
   const { slug } = await params;
-  const org = await getOrganization(slug);
+  const pageData = await getAuthorityPageData(slug);
 
-  if (!org) {
+  if (!pageData) {
     return constructMetadata({
       title: "Authority Not Found",
       description: "The requested recruiting authority could not be found.",
@@ -83,23 +147,8 @@ export async function generateMetadata({ params }: AuthorityPageProps): Promise<
     });
   }
 
-  const supabase = createPublicClient();
-  const [{ count: jobsCount }, { count: examsCount }] = await Promise.all([
-    supabase
-      .from("gov_jobs")
-      .select("id", { count: "exact", head: true })
-      .eq("organization_id", org.id)
-      .eq("status", "published")
-      .is("deleted_at", null),
-    supabase
-      .from("gov_exams")
-      .select("id", { count: "exact", head: true })
-      .eq("organization_id", org.id)
-      .eq("status", "published")
-      .is("deleted_at", null),
-  ]);
-
-  const isEmptyAuthority = (jobsCount || 0) + (examsCount || 0) === 0;
+  const { org, jobsCount, examsCount } = pageData;
+  const isEmptyAuthority = jobsCount + examsCount === 0;
 
   const title = `${org.name} ${org.acronym ? `(${org.acronym})` : ""} - Latest Recruitments, Exams & Notifications 2026`;
   const description = `Official recruitment portal and notification aggregator for ${org.name}. Check latest vacancy notices, exam dates, syllabus, admit cards, and verified official apply links.`;
@@ -122,37 +171,13 @@ export async function generateMetadata({ params }: AuthorityPageProps): Promise<
 
 export default async function AuthorityProfilePage({ params }: AuthorityPageProps) {
   const { slug } = await params;
-  const org = await getOrganization(slug);
+  const pageData = await getAuthorityPageData(slug);
 
-  if (!org) {
+  if (!pageData) {
     notFound();
   }
 
-  const supabase = createPublicClient();
-
-  // Fetch active jobs under this organization
-  const { data: jobs } = await supabase
-    .from("gov_jobs")
-    .select(`
-      *,
-      organization:organizations!inner(*)
-    `)
-    .eq("organization_id", org.id)
-    .eq("status", "published")
-    .is("deleted_at", null)
-    .order("published_at", { ascending: false });
-
-  // Fetch active exams under this organization
-  const { data: exams } = await supabase
-    .from("gov_exams")
-    .select(`
-      *,
-      organization:organizations!inner(*)
-    `)
-    .eq("organization_id", org.id)
-    .eq("status", "published")
-    .is("deleted_at", null)
-    .order("published_at", { ascending: false });
+  const { org, jobs, exams } = pageData;
 
   const breadcrumbs = [
     { name: "Home", url: "/" },
@@ -165,7 +190,7 @@ export default async function AuthorityProfilePage({ params }: AuthorityPageProp
     acronym: org.acronym,
     url: `${getCanonicalSiteUrl()}/authorities/${org.acronym?.toLowerCase() || org.id}`,
     websiteUrl: org.website_url,
-    category: org.category,
+    category: org.type || org.jurisdiction,
   });
 
   const breadcrumbJsonLd = buildBreadcrumbJsonLd(breadcrumbs);
@@ -212,7 +237,7 @@ export default async function AuthorityProfilePage({ params }: AuthorityPageProp
                     )}
                   </div>
                   <div className="flex items-center gap-3 text-xs text-slate-500 flex-wrap">
-                    <span className="capitalize font-medium">{org.category || "Government Body"}</span>
+                    <span className="capitalize font-medium">{org.type || org.jurisdiction || "Government Body"}</span>
                     {org.state_code && (
                       <span className="flex items-center gap-1">
                         <MapPin className="h-3.5 w-3.5 text-slate-400" />

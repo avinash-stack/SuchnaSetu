@@ -123,10 +123,12 @@ export function NewsArticleView({
     }
   };
 
-  // Generate complete, flowing full news report
+  // Generate complete, flowing full news report; avoid duplicate sanitization on already-cleaned SSR content
   const report = React.useMemo(() => {
-    return NewsContentSynthesizer.generateFullArticleBody(displayArticle, activeLang);
-  }, [displayArticle, activeLang]);
+    return NewsContentSynthesizer.generateFullArticleBody(displayArticle, activeLang, {
+      preSanitized: activeLang === "en" && displayArticle === rawArticle,
+    });
+  }, [displayArticle, rawArticle, activeLang]);
 
   const relatedJobs = displayArticle.related_jobs || [];
   const relatedExams = displayArticle.related_exams || [];

@@ -92,17 +92,21 @@ export const getTodaysUpdates = unstable_cache(
       { data: bulletins }
     ] = await Promise.all([
       (supabase.from("gov_jobs") as any)
-        .select("id, title, slug, published_at, official_apply_url, state_code, organizations(name, acronym)")
+        .select("id, title, slug, published_at, state_code, organizations(name, acronym)")
+        .eq("status", "published")
+        .is("deleted_at", null)
         .gte("published_at", windowStart)
         .order("published_at", { ascending: false })
         .limit(8),
       (supabase.from("gov_exams") as any)
-        .select("id, title, slug, published_at, official_website_url, state_code, organizations(name, acronym)")
+        .select("id, title, slug, published_at, state_code, organizations(name, acronym)")
+        .eq("status", "published")
+        .is("deleted_at", null)
         .gte("published_at", windowStart)
         .order("published_at", { ascending: false })
         .limit(8),
       (supabase.from("public_bulletins") as any)
-        .select("id, title, slug, published_at, source_name, is_breaking, category, organizations(name, acronym)")
+        .select("id, title, slug, published_at, source_name, is_breaking, organizations(name, acronym)")
         .eq("status", "published")
         .gte("published_at", windowStart)
         .order("published_at", { ascending: false })
@@ -213,6 +217,8 @@ export const getComingSoonItems = unstable_cache(
 
     const { data: upcomingJobs } = await (supabase.from("gov_jobs") as any)
       .select("id, title, slug, application_start_date, application_end_date, total_vacancies, state_code, official_notification_url, organizations(name, acronym)")
+      .eq("status", "published")
+      .is("deleted_at", null)
       .gt("application_start_date", nowIso)
       .lte("application_start_date", maxUpcomingWindow)
       .order("application_start_date", { ascending: true })
@@ -256,6 +262,8 @@ export const getAnswerKeys = unstable_cache(
     // Query exams where title indicates Answer Key or status is answer_key_released
     const { data: answerKeyExams } = await (supabase.from("gov_exams") as any)
       .select("id, title, slug, status, exam_code, official_notification_url, official_website_url, published_at, organizations(name, acronym)")
+      .eq("status", "published")
+      .is("deleted_at", null)
       .or("title.ilike.%Answer Key%,title.ilike.%Answerkey%,title.ilike.%Key Challenge%,title.ilike.%Model Answer%,status.eq.answer_key_released")
       .order("published_at", { ascending: false })
       .limit(6);
@@ -291,6 +299,8 @@ export const getOfficialSyllabi = unstable_cache(
 
     const { data: syllabusExams } = await (supabase.from("gov_exams") as any)
       .select("id, title, slug, exam_code, syllabus_summary, pattern_description, marking_scheme, official_notification_url, organizations(name, acronym)")
+      .eq("status", "published")
+      .is("deleted_at", null)
       .not("syllabus_summary", "is", null)
       .neq("syllabus_summary", "")
       .order("published_at", { ascending: false })

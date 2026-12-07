@@ -25,6 +25,7 @@ export interface GetResultsParams {
   stateCode?: string;
   limit?: number;
   page?: number;
+  includeCount?: boolean;
 }
 
 const fetchPublicResultsUncached = async (params: GetResultsParams = {}): Promise<{
@@ -33,14 +34,19 @@ const fetchPublicResultsUncached = async (params: GetResultsParams = {}): Promis
   totalPages: number;
 }> => {
   const supabase = createPublicClient();
-  const limit = params.limit || 20;
-  const page = params.page || 1;
+  const limit = Math.max(1, Math.min(50, params.limit || 20));
+  const page = Math.max(1, params.page || 1);
   const offset = (page - 1) * limit;
+  const includeCount = params.includeCount !== false;
 
-  // Query verified jobs & exams that have official result notices or notifications
+  // Query verified jobs that have official result notices or notifications
   let jobQuery = (supabase.from("gov_jobs") as any)
-    .select("id, title, slug, notification_number, official_notification_url, official_apply_url, published_at, status, state_code, organizations(name, acronym, state_code, jurisdiction)", { count: "exact" })
-    .eq("status", "published");
+    .select(
+      "id, title, slug, notification_number, official_notification_url, published_at, status, state_code, organizations(name, acronym, state_code, jurisdiction)",
+      includeCount ? { count: "exact" } : undefined
+    )
+    .eq("status", "published")
+    .is("deleted_at", null);
 
   if (params.stateCode) {
     jobQuery = jobQuery.eq("state_code", params.stateCode);
@@ -86,7 +92,9 @@ export async function getPublicResults(params: GetResultsParams = {}): Promise<{
   if (!params.search) {
     return unstable_cache(
       () => fetchPublicResultsUncached(params),
-      [`public-results-${params.stateCode || "all"}-${params.limit || 20}-${params.page || 1}`],
+      [
+        `public-results-${params.stateCode || "all"}-${params.limit || 20}-${params.page || 1}-${params.includeCount === false ? "nocount" : "count"}`,
+      ],
       { revalidate: 300, tags: ["jobs", "results"] }
     )();
   }

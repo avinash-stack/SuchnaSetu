@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { DirectoryOrganizationItem } from "@/modules/directory/service";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SearchBar } from "@/components/shared/search-bar";
@@ -13,11 +14,15 @@ import {
   MapPin,
   Briefcase,
   Calendar,
+  ChevronLeft,
+  ChevronRight,
   X,
 } from "lucide-react";
 
 interface DirectoryClientViewProps {
-  allOrgs: any[];
+  initialOrgs: DirectoryOrganizationItem[];
+  initialTotal: number;
+  initialTotalPages: number;
 }
 
 const JURISDICTIONS = [
@@ -29,92 +34,129 @@ const JURISDICTIONS = [
   { key: "autonomous", label: "Autonomous & Testing" },
 ];
 
-function buildJurisdictionUrl(
-  search: string | undefined,
-  state: string | undefined,
-  jurisdiction: string
+const DEFAULT_LIMIT = 24;
+const ALLOWED_LIMITS = [12, 24, 50];
+
+function buildDirectoryUrl(
+  params: {
+    search?: string;
+    jurisdiction?: string;
+    state?: string;
+    page?: number;
+    limit?: number;
+  },
+  overrides: Partial<{
+    search?: string;
+    jurisdiction?: string;
+    state?: string;
+    page?: number;
+    limit?: number;
+  }> = {}
 ) {
+  const merged = { ...params, ...overrides };
   const q = new URLSearchParams();
-  if (jurisdiction && jurisdiction !== "all") q.set("jurisdiction", jurisdiction);
-  if (search) q.set("search", search);
-  if (state) q.set("state", state);
+  if (merged.jurisdiction && merged.jurisdiction !== "all") {
+    q.set("jurisdiction", merged.jurisdiction);
+  }
+  if (merged.search) q.set("search", merged.search);
+  if (merged.state) q.set("state", merged.state);
+  if (merged.page && merged.page > 1) q.set("page", String(merged.page));
+  if (merged.limit && merged.limit !== DEFAULT_LIMIT) {
+    q.set("limit", String(merged.limit));
+  }
   const qs = q.toString();
   return qs ? `/directory?${qs}` : "/directory";
 }
 
-function buildClearSearchUrl(jurisdiction: string, state: string | undefined) {
-  const q = new URLSearchParams();
-  if (jurisdiction && jurisdiction !== "all") q.set("jurisdiction", jurisdiction);
-  if (state) q.set("state", state);
-  const qs = q.toString();
-  return qs ? `/directory?${qs}` : "/directory";
-}
-
-export function DirectoryClientView({ allOrgs }: DirectoryClientViewProps) {
+export function DirectoryClientView({
+  initialOrgs,
+  initialTotal,
+  initialTotalPages,
+}: DirectoryClientViewProps) {
   const [queryString, setQueryString] = React.useState("");
+  const [state, setState] = React.useState({
+    organizations: initialOrgs,
+    total: initialTotal,
+    totalPages: initialTotalPages,
+  });
+  const [isLoading, setIsLoading] = React.useState(false);
 
   const params = React.useMemo(() => {
     const sp = new URLSearchParams(queryString);
+    const parsedPage = parseInt(sp.get("page") || "1", 10);
+    const parsedLimit = parseInt(sp.get("limit") || String(DEFAULT_LIMIT), 10);
     return {
       search: sp.get("search") || undefined,
       jurisdiction: (sp.get("jurisdiction") || "all").toLowerCase(),
       state: sp.get("state") || undefined,
+      page: Number.isFinite(parsedPage) && parsedPage >= 1 ? parsedPage : 1,
+      limit: ALLOWED_LIMITS.includes(parsedLimit) ? parsedLimit : DEFAULT_LIMIT,
     };
   }, [queryString]);
 
-  const rawSearch = (params.search || "").toLowerCase().trim();
   const currentJurisdiction = params.jurisdiction;
+  const isDefaultView =
+    currentJurisdiction === "all" &&
+    !params.search &&
+    !params.state &&
+    params.page === 1 &&
+    params.limit === DEFAULT_LIMIT;
 
-  const filteredOrgs = React.useMemo(() => {
-    return allOrgs.filter((org) => {
-      if (currentJurisdiction !== "all") {
-        const orgJur = (org.jurisdiction || "").toLowerCase();
-        if (currentJurisdiction === "central" && orgJur !== "central" && orgJur !== "national") return false;
-        if (currentJurisdiction === "state" && orgJur !== "state") return false;
-        if (
-          currentJurisdiction === "judiciary" &&
-          !orgJur.includes("judiciar") &&
-          !orgJur.includes("court") &&
-          !(org.name || "").toLowerCase().includes("court")
-        )
-          return false;
-        if (
-          currentJurisdiction === "psu" &&
-          !orgJur.includes("psu") &&
-          !orgJur.includes("enterprise") &&
-          !(org.name || "").toLowerCase().includes("corporation") &&
-          !(org.name || "").toLowerCase().includes("limited")
-        )
-          return false;
-        if (
-          currentJurisdiction === "autonomous" &&
-          !orgJur.includes("autonomous") &&
-          !orgJur.includes("commission") &&
-          !orgJur.includes("board")
-        )
-          return false;
-      }
+  React.useEffect(() => {
+    if (isDefaultView) {
+      setState({
+        organizations: initialOrgs,
+        total: initialTotal,
+        totalPages: initialTotalPages,
+      });
+      setIsLoading(false);
+      return;
+    }
 
-      if (rawSearch) {
-        const name = (org.name || "").toLowerCase();
-        const acronym = (org.acronym || "").toLowerCase();
-        const slug = (org.slug || "").toLowerCase();
-        const stateName = (org.states_uts?.name || "").toLowerCase();
-        const jurisdiction = (org.jurisdiction || "").toLowerCase();
+    const controller = new AbortController();
+    const apiParams = new URLSearchParams();
+    apiParams.set("type", "directory");
+    if (currentJurisdiction !== "all") apiParams.set("jurisdiction", currentJurisdiction);
+    if (params.search) apiParams.set("search", params.search);
+    if (params.state) apiParams.set("state", params.state);
+    apiParams.set("page", String(params.page));
+    apiParams.set("limit", String(params.limit));
 
-        const match =
-          name.includes(rawSearch) ||
-          acronym.includes(rawSearch) ||
-          slug.includes(rawSearch) ||
-          stateName.includes(rawSearch) ||
-          jurisdiction.includes(rawSearch);
+    setIsLoading(true);
+    fetch(`/api/public/listings?${apiParams.toString()}`, { signal: controller.signal })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data?.success) {
+          setState({
+            organizations: data.organizations || [],
+            total: data.total || 0,
+            totalPages: data.totalPages || 0,
+          });
+        }
+      })
+      .catch((err) => {
+        if (err?.name !== "AbortError") {
+          console.error("[DirectoryClientView] Fetch failed:", err);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsLoading(false);
+        }
+      });
 
-        if (!match) return false;
-      }
-
-      return true;
-    });
-  }, [allOrgs, currentJurisdiction, rawSearch]);
+    return () => controller.abort();
+  }, [
+    isDefaultView,
+    initialOrgs,
+    initialTotal,
+    initialTotalPages,
+    currentJurisdiction,
+    params.search,
+    params.state,
+    params.page,
+    params.limit,
+  ]);
 
   return (
     <div className="min-h-screen">
@@ -129,7 +171,7 @@ export function DirectoryClientView({ allOrgs }: DirectoryClientViewProps) {
               Recruiting Organizations
             </h1>
             <Badge variant="navy" className="text-[10px] py-0.5 px-2">
-              {filteredOrgs.length} Authorities
+              {state.total} Authorities
             </Badge>
           </div>
 
@@ -141,7 +183,7 @@ export function DirectoryClientView({ allOrgs }: DirectoryClientViewProps) {
             </div>
             {params.search && (
               <Link
-                href={buildClearSearchUrl(currentJurisdiction, params.state)}
+                href={buildDirectoryUrl(params, { search: undefined, page: 1 })}
                 className="text-xs text-slate-500 hover:text-slate-900 flex items-center gap-1 bg-slate-100 border border-slate-200 px-2 py-1.5 rounded-md shrink-0"
                 title="Clear search"
               >
@@ -154,7 +196,7 @@ export function DirectoryClientView({ allOrgs }: DirectoryClientViewProps) {
       </div>
 
       {/* 2. Main Content */}
-      <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 space-y-6">
+      <div className={`mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 space-y-6 transition-opacity ${isLoading ? "opacity-60" : "opacity-100"}`}>
         {/* Jurisdiction Filters */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
           {JURISDICTIONS.map((jur) => {
@@ -162,7 +204,7 @@ export function DirectoryClientView({ allOrgs }: DirectoryClientViewProps) {
             return (
               <Link
                 key={jur.key}
-                href={buildJurisdictionUrl(params.search, params.state, jur.key)}
+                href={buildDirectoryUrl(params, { jurisdiction: jur.key, page: 1 })}
                 className={`whitespace-nowrap rounded-md px-3 py-1 text-xs font-bold transition-all ${
                   isActive
                     ? "bg-[#013089] text-white shadow-xs"
@@ -176,72 +218,104 @@ export function DirectoryClientView({ allOrgs }: DirectoryClientViewProps) {
         </div>
 
         {/* Directory Grid */}
-        {filteredOrgs.length > 0 ? (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {filteredOrgs.map((org) => (
-              <div
-                key={org.id}
-                className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs hover:border-[#013089]/40 hover:shadow-sm transition-all flex flex-col justify-between space-y-3"
-              >
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    {org.acronym && (
-                      <Badge variant="brand" className="text-[10px] font-bold py-0 px-2 bg-[#013089] text-white">
-                        {org.acronym}
-                      </Badge>
+        {state.organizations.length > 0 ? (
+          <>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {state.organizations.map((org) => (
+                <div
+                  key={org.id}
+                  className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs hover:border-[#013089]/40 hover:shadow-sm transition-all flex flex-col justify-between space-y-3"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      {org.acronym && (
+                        <Badge variant="brand" className="text-[10px] font-bold py-0 px-2 bg-[#013089] text-white">
+                          {org.acronym}
+                        </Badge>
+                      )}
+                      <span className="text-[10px] text-slate-500 font-medium capitalize bg-slate-50 border border-slate-200 px-1.5 py-0.5 rounded">
+                        {org.jurisdiction || "National"}
+                      </span>
+                    </div>
+
+                    <h3 className="font-bold text-slate-900 text-sm leading-snug">
+                      {org.name}
+                    </h3>
+
+                    {org.states_uts?.name && (
+                      <div className="flex items-center gap-1 text-[11px] text-slate-500">
+                        <MapPin className="h-3 w-3 text-slate-400" />
+                        <span>{org.states_uts.name}</span>
+                      </div>
                     )}
-                    <span className="text-[10px] text-slate-500 font-medium capitalize bg-slate-50 border border-slate-200 px-1.5 py-0.5 rounded">
-                      {org.jurisdiction || "National"}
-                    </span>
                   </div>
 
-                  <h3 className="font-bold text-slate-900 text-sm leading-snug">
-                    {org.name}
-                  </h3>
-
-                  {org.states_uts?.name && (
-                    <div className="flex items-center gap-1 text-[11px] text-slate-500">
-                      <MapPin className="h-3 w-3 text-slate-400" />
-                      <span>{org.states_uts.name}</span>
+                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Link
+                        href={`/jobs?organization=${org.slug}`}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-[#013089] hover:underline"
+                      >
+                        <Briefcase className="h-3 w-3" />
+                        <span>Jobs</span>
+                      </Link>
+                      <span className="text-slate-300">•</span>
+                      <Link
+                        href={`/exams?organization=${org.slug}`}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-[#013089] hover:underline"
+                      >
+                        <Calendar className="h-3 w-3" />
+                        <span>Exams</span>
+                      </Link>
                     </div>
-                  )}
+
+                    {org.website_url && (
+                      <a
+                        href={org.website_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-slate-900"
+                      >
+                        <Globe className="h-3 w-3" />
+                        <span>Portal</span>
+                        <ExternalLink className="h-2.5 w-2.5" />
+                      </a>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Pagination Controls */}
+            {state.totalPages > 1 && (
+              <div className="flex items-center justify-between border-t border-slate-200 pt-6">
+                <div className="text-xs text-slate-500">
+                  Showing page <span className="font-semibold text-slate-800">{params.page}</span> of{" "}
+                  <span className="font-semibold text-slate-800">{state.totalPages}</span> ({state.total} total authorities)
                 </div>
 
-                <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Link
-                      href={`/jobs?organization=${org.slug}`}
-                      className="inline-flex items-center gap-1 text-[11px] font-bold text-[#013089] hover:underline"
-                    >
-                      <Briefcase className="h-3 w-3" />
-                      <span>Jobs</span>
+                <div className="flex items-center gap-2">
+                  {params.page > 1 && (
+                    <Link href={buildDirectoryUrl(params, { page: params.page - 1 })}>
+                      <Button variant="outline" size="sm" className="gap-1 text-xs">
+                        <ChevronLeft className="h-4 w-4" />
+                        <span>Previous</span>
+                      </Button>
                     </Link>
-                    <span className="text-slate-300">•</span>
-                    <Link
-                      href={`/exams?organization=${org.slug}`}
-                      className="inline-flex items-center gap-1 text-[11px] font-bold text-[#013089] hover:underline"
-                    >
-                      <Calendar className="h-3 w-3" />
-                      <span>Exams</span>
-                    </Link>
-                  </div>
+                  )}
 
-                  {org.website_url && (
-                    <a
-                      href={org.website_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-slate-900"
-                    >
-                      <Globe className="h-3 w-3" />
-                      <span>Portal</span>
-                      <ExternalLink className="h-2.5 w-2.5" />
-                    </a>
+                  {params.page < state.totalPages && (
+                    <Link href={buildDirectoryUrl(params, { page: params.page + 1 })}>
+                      <Button variant="outline" size="sm" className="gap-1 text-xs">
+                        <span>Next</span>
+                        <ChevronRight className="h-4 w-4" />
+                      </Button>
+                    </Link>
                   )}
                 </div>
               </div>
-            ))}
-          </div>
+            )}
+          </>
         ) : (
           <div className="space-y-4">
             <div className="text-center py-12 bg-white rounded-xl border border-slate-200 p-8">

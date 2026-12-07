@@ -73,15 +73,21 @@ export class NewsContentSynthesizer {
       tags?: string[] | null;
       author?: string | null;
     },
-    lang: "en" | "hi" = "en"
+    lang: "en" | "hi" = "en",
+    options?: { preSanitized?: boolean }
   ): SynthesizedNewsReport {
     const isHindi = lang === "hi";
     const rawContent = (article.content || "").trim();
     const rawSummary = (article.summary || article.title || "").trim();
+    const preSanitized = Boolean(options?.preSanitized);
 
-    // 1. Clean and normalize summary
-    const cleanSummary =
-      ArticleContentExtractor.sanitizeParagraph(rawSummary) || rawSummary;
+    const needsClean = (text: string) =>
+      !preSanitized || /<[a-z]|&(?:nbsp|amp|quot|lt|gt|rsquo|lsquo|#\d+);/i.test(text);
+
+    // 1. Clean summary only if not already sanitized at repository layer
+    const cleanSummary = needsClean(rawSummary)
+      ? ArticleContentExtractor.sanitizeParagraph(rawSummary) || rawSummary
+      : rawSummary;
 
     // 2. Extract authentic paragraphs if detailed content is available
     let extractedParas: string[] = [];
@@ -92,9 +98,13 @@ export class NewsContentSynthesizer {
         .filter((p) => p.length > 0);
 
       for (const para of candidateParas) {
-        const cleaned = ArticleContentExtractor.sanitizeParagraph(para);
-        if (cleaned && cleaned.length > 40) {
-          extractedParas.push(cleaned);
+        if (!needsClean(para)) {
+          if (para.length > 40) extractedParas.push(para);
+        } else {
+          const cleaned = ArticleContentExtractor.sanitizeParagraph(para);
+          if (cleaned && cleaned.length > 40) {
+            extractedParas.push(cleaned);
+          }
         }
       }
     }

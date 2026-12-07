@@ -25,6 +25,37 @@ export async function getPublicJobs(params: JobFilterParams = {}): Promise<{
 }
 
 /**
+ * Lightweight cached homepage job list query using explicit JobListTable fields without count overhead.
+ */
+export const getHomeJobs = unstable_cache(
+  async (limit: number = 8): Promise<GovJobDetailed[]> => {
+    const supabase = createPublicClient();
+    const { data, error } = await (supabase.from("gov_jobs") as any)
+      .select(
+        `
+        id,
+        slug,
+        title,
+        application_end_date,
+        organization:organizations(id, name, acronym),
+        qualification:qualifications(id, name),
+        state:states_uts(code, name),
+        translations:gov_job_translations(language_code, title, qualification_summary)
+      `
+      )
+      .eq("status", "published")
+      .is("deleted_at", null)
+      .order("published_at", { ascending: false })
+      .limit(limit);
+
+    if (error || !data) return [];
+    return data as GovJobDetailed[];
+  },
+  ["home-latest-jobs-v1"],
+  { revalidate: 60, tags: ["jobs"] }
+);
+
+/**
  * Internal cached fetcher for a single job by slug.
  */
 const fetchJobBySlugUncached = async (slug: string): Promise<GovJobDetailed | null> => {

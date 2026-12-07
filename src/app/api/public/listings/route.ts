@@ -4,28 +4,35 @@ import { getPublicExams } from "@/modules/exams/service";
 import { getPublicResults } from "@/modules/results/service";
 import { getPublicAdmitCards } from "@/modules/admit-cards/service";
 import { getPublicResources } from "@/modules/resources/service";
+import { getPublicOrganizations } from "@/modules/directory/service";
 import { fetchNewsFeed } from "@/modules/news/services/news-query-service";
 
 export const dynamic = "force-dynamic";
 
-const ALLOWED_PAGE_SIZES = new Set([10, 12, 20, 50, 100]);
+const ALLOWED_PAGE_SIZES = new Set([10, 12, 20, 24, 50]);
+const MAX_PAGE = 500;
 const CACHE_HEADERS = {
   "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
+  Vary: "Accept-Encoding",
 };
 
 function parsePage(raw: string | null): number {
   const parsed = parseInt(raw || "1", 10);
-  return Number.isFinite(parsed) && parsed >= 1 ? parsed : 1;
+  if (!Number.isFinite(parsed) || parsed < 1) return 1;
+  return Math.min(MAX_PAGE, parsed);
 }
 
-function parseLimit(raw: string | null, fallback = 20): number {
+function parseLimit(raw: string | null, fallback = 20, max = 50): number {
   const parsed = parseInt(raw || String(fallback), 10);
-  return ALLOWED_PAGE_SIZES.has(parsed) ? parsed : fallback;
+  if (!Number.isFinite(parsed) || parsed < 1) return fallback;
+  if (ALLOWED_PAGE_SIZES.has(parsed) && parsed <= max) return parsed;
+  if (parsed > max) return max;
+  return fallback;
 }
 
 /**
  * Lightweight read-only JSON endpoint powering interactive filtering and pagination
- * for ISR public listing routes without forcing SSR execution on canonical pages.
+ * for ISR public listing routes with enforced server-side page caps and explicit projections.
  */
 export async function GET(request: NextRequest) {
   try {
@@ -36,7 +43,7 @@ export async function GET(request: NextRequest) {
 
     switch (type) {
       case "jobs": {
-        const limit = parseLimit(searchParams.get("limit"), 20);
+        const limit = parseLimit(searchParams.get("limit"), 20, 50);
         const data = await getPublicJobs({
           search,
           categorySlug: searchParams.get("category") || undefined,
@@ -51,7 +58,7 @@ export async function GET(request: NextRequest) {
       }
 
       case "exams": {
-        const limit = parseLimit(searchParams.get("limit"), 20);
+        const limit = parseLimit(searchParams.get("limit"), 20, 50);
         const data = await getPublicExams({
           search,
           categorySlug: searchParams.get("category") || undefined,
@@ -65,7 +72,7 @@ export async function GET(request: NextRequest) {
       }
 
       case "results": {
-        const limit = parseLimit(searchParams.get("limit"), 20);
+        const limit = parseLimit(searchParams.get("limit"), 20, 50);
         const data = await getPublicResults({
           search,
           stateCode: searchParams.get("state") || undefined,
@@ -79,7 +86,7 @@ export async function GET(request: NextRequest) {
       }
 
       case "admit_cards": {
-        const limit = parseLimit(searchParams.get("limit"), 20);
+        const limit = parseLimit(searchParams.get("limit"), 20, 50);
         const data = await getPublicAdmitCards({
           search,
           stateCode: searchParams.get("state") || undefined,
@@ -93,7 +100,7 @@ export async function GET(request: NextRequest) {
       }
 
       case "resources": {
-        const limit = parseLimit(searchParams.get("limit"), 12);
+        const limit = parseLimit(searchParams.get("limit"), 12, 24);
         const data = await getPublicResources({
           category: searchParams.get("category") || undefined,
           tag: searchParams.get("tag") || undefined,
@@ -104,8 +111,20 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ success: true, ...data }, { status: 200, headers: CACHE_HEADERS });
       }
 
+      case "directory": {
+        const limit = parseLimit(searchParams.get("limit"), 24, 50);
+        const data = await getPublicOrganizations({
+          search,
+          jurisdiction: searchParams.get("jurisdiction") || undefined,
+          state: searchParams.get("state") || undefined,
+          page,
+          limit,
+        });
+        return NextResponse.json({ success: true, ...data }, { status: 200, headers: CACHE_HEADERS });
+      }
+
       case "news": {
-        const limit = parseLimit(searchParams.get("limit"), 20);
+        const limit = parseLimit(searchParams.get("limit"), 20, 50);
         const lang = searchParams.get("lang") === "hi" ? "hi" : "en";
         const data = await fetchNewsFeed({
           category: searchParams.get("category") || undefined,

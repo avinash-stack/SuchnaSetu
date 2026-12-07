@@ -1,7 +1,6 @@
 import { Metadata } from "next";
-import { createPublicClient } from "@/lib/supabase/public";
-import { unstable_cache } from "next/cache";
 import { constructMetadata, buildBreadcrumbJsonLd } from "@/lib/seo";
+import { getPublicOrganizations } from "@/modules/directory/service";
 import { DirectoryClientView } from "@/modules/directory/components/directory-client-view";
 
 export const revalidate = 300; // 5 minutes ISR cache
@@ -15,23 +14,11 @@ export async function generateMetadata(): Promise<Metadata> {
   });
 }
 
-const getCachedDirectoryOrganizations = unstable_cache(
-  async () => {
-    const supabase = createPublicClient();
-    const { data: orgs, error } = await (supabase.from("organizations") as any)
-      .select("*, states_uts(*)")
-      .eq("is_active", true)
-      .order("name", { ascending: true });
-
-    if (error || !orgs) return [];
-    return orgs as any[];
-  },
-  ["public-directory-organizations"],
-  { revalidate: 300, tags: ["organizations", "taxonomies"] }
-);
-
 export default async function PublicDirectoryPage() {
-  const allOrgs = await getCachedDirectoryOrganizations();
+  const { organizations, total, totalPages } = await getPublicOrganizations({
+    page: 1,
+    limit: 24,
+  });
 
   const breadcrumbs = [
     { name: "Home", url: "/" },
@@ -45,7 +32,11 @@ export default async function PublicDirectoryPage() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
       />
-      <DirectoryClientView allOrgs={allOrgs} />
+      <DirectoryClientView
+        initialOrgs={organizations}
+        initialTotal={total}
+        initialTotalPages={totalPages}
+      />
     </>
   );
 }

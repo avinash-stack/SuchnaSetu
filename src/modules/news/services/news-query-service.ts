@@ -1,4 +1,5 @@
 import { cache } from "react";
+import { unstable_cache } from "next/cache";
 import {
   getNewsArticles,
   getTopStories,
@@ -27,24 +28,8 @@ export type NewsResolutionServiceResult =
   | { type: "cross_module_redirect"; redirectUrl: string }
   | { type: "not_found" };
 
-/**
- * Resolves a news article by slug with React per-request deduplication cache.
- * STRICTLY reads pre-ingested content from database; does NOT trigger on-demand scraping,
- * LLM generation, or runtime image generation during SSR user requests.
- */
-export const resolveArticleBySlug = cache(
-  async (slug: string): Promise<NewsResolutionServiceResult> => {
-    const result = await resolveNewsArticleSlug(slug);
-    if (result.type === "cross_module_redirect") {
-      return result;
-    }
-    if (result.type === "not_found" || !result.article) {
-      return { type: "not_found" };
-    }
-
-    const article = { ...result.article };
-
-    // Attach contextual related jobs and related exams
+const getContextualRelatedJobsAndExams = unstable_cache(
+  async () => {
     try {
       const publicClient = createPublicClient();
       const [jobsRes, examsRes] = await Promise.all([
@@ -64,12 +49,37 @@ export const resolveArticleBySlug = cache(
           .limit(3),
       ]);
 
-      article.related_jobs = (jobsRes.data || []) as any[];
-      article.related_exams = (examsRes.data || []) as any[];
+      return {
+        related_jobs: (jobsRes.data || []) as any[],
+        related_exams: (examsRes.data || []) as any[],
+      };
     } catch {
-      article.related_jobs = [];
-      article.related_exams = [];
+      return { related_jobs: [] as any[], related_exams: [] as any[] };
     }
+  },
+  ["news-contextual-jobs-exams-v1"],
+  { revalidate: 120, tags: ["jobs", "exams"] }
+);
+
+/**
+ * Resolves a news article by slug with React per-request deduplication cache.
+ * STRICTLY reads pre-ingested content from database; does NOT trigger on-demand scraping,
+ * LLM generation, or runtime image generation during SSR user requests.
+ */
+export const resolveArticleBySlug = cache(
+  async (slug: string): Promise<NewsResolutionServiceResult> => {
+    const result = await resolveNewsArticleSlug(slug);
+    if (result.type === "cross_module_redirect") {
+      return result;
+    }
+    if (result.type === "not_found" || !result.article) {
+      return { type: "not_found" };
+    }
+
+    const article = { ...result.article };
+    const contextual = await getContextualRelatedJobsAndExams();
+    article.related_jobs = contextual.related_jobs;
+    article.related_exams = contextual.related_exams;
 
     return {
       type: "found",

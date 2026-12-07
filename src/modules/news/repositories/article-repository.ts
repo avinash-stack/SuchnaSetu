@@ -1,3 +1,4 @@
+import { unstable_cache } from "next/cache";
 import { createPublicClient } from "@/lib/supabase/public";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isUuid } from "@/lib/utils";
@@ -15,27 +16,13 @@ export const NEWS_LISTING_PROJECTION = `
   slug,
   title,
   summary,
-  source_id,
   source_name,
-  source_url,
-  canonical_url,
-  author,
   image_url,
-  image_caption,
   category_slug,
-  subcategory,
   state_code,
-  tags,
   importance,
-  ai_status,
-  content_hash,
   published_at,
-  is_published,
-  views_count,
-  created_at,
-  updated_at,
   translations:news_translations(
-    id,
     language_code,
     title,
     summary
@@ -50,36 +37,84 @@ export const NEWS_TOP_STORIES_PROJECTION = `
   id,
   slug,
   title,
-  summary,
   source_name,
   category_slug,
   importance,
   published_at,
   translations:news_translations(
     language_code,
-    title,
-    summary
+    title
   )
 `;
 
 /**
- * Targeted column projection for Related News cards on article detail pages.
- * Eliminates ~81% of payload egress.
+ * Minimal column projection strictly matching RelatedNewsStrip fields.
+ * Excludes article bodies, summaries, and images.
  */
 export const NEWS_RELATED_PROJECTION = `
   id,
   slug,
   title,
-  summary,
-  image_url,
   source_name,
   category_slug,
   published_at,
   translations:news_translations(
     language_code,
-    title,
-    summary
+    title
   )
+`;
+
+/**
+ * Explicit detail projection for /news/[slug] (avoids select("*") and unused metadata blobs).
+ */
+export const NEWS_DETAIL_PROJECTION = `
+  id,
+  slug,
+  title,
+  summary,
+  content,
+  source_name,
+  source_url,
+  canonical_url,
+  author,
+  image_url,
+  image_caption,
+  category_slug,
+  state_code,
+  tags,
+  importance,
+  ai_status,
+  content_hash,
+  published_at,
+  is_published,
+  created_at,
+  updated_at,
+  translations:news_translations(
+    id,
+    article_id,
+    language_code,
+    title,
+    summary,
+    content
+  )
+`;
+
+const PUBLIC_BULLETIN_FALLBACK_PROJECTION = `
+  id,
+  slug,
+  title,
+  summary,
+  content,
+  source_name,
+  source_url,
+  author,
+  image_url,
+  category,
+  is_breaking,
+  published_at,
+  created_at,
+  organization:organizations(id, name, acronym, slug),
+  translations:bulletin_translations(id, language_code, title, summary, content)
 `;
 
 export async function getNewsArticles(
@@ -88,7 +123,7 @@ export async function getNewsArticles(
   try {
     const supabase = createPublicClient();
     const page = filter.page && filter.page > 0 ? filter.page : 1;
-    const limit = filter.limit && filter.limit > 0 ? filter.limit : 20;
+    const limit = Math.max(1, Math.min(50, filter.limit || 20));
     const from = (page - 1) * limit;
     const to = from + limit - 1;
 
@@ -204,194 +239,222 @@ export type NewsResolutionResult =
  * 6. UUID lookup
  * 7. Canonical fallback seed articles
  */
-export async function resolveNewsArticleSlug(slug: string): Promise<NewsResolutionResult> {
-  try {
-    const supabase = createPublicClient();
-    const rawClean = decodeURIComponent(slug).trim().toLowerCase().replace(/\/+$/, "");
-    if (!rawClean) return { type: "not_found" };
+async function resolveNewsArticleSlugUncached(rawClean: string, originalSlug: string): Promise<NewsResolutionResult> {
+  const supabase = createPublicClient();
 
-    const prepareArticle = (item: any): NewsArticleDetailed => {
-      if (item.content) {
-        item.content = ArticleContentExtractor.cleanArticleText(item.content) || item.summary;
-      }
-      if (item.summary) {
-        item.summary = ArticleContentExtractor.sanitizeParagraph(item.summary) || item.summary;
-      }
-      return item as NewsArticleDetailed;
-    };
+  const prepareArticle = (item: any): NewsArticleDetailed => {
+    if (item.content) {
+      item.content = ArticleContentExtractor.cleanArticleText(item.content) || item.summary;
+    }
+    if (item.summary) {
+      item.summary = ArticleContentExtractor.sanitizeParagraph(item.summary) || item.summary;
+    }
+    return item as NewsArticleDetailed;
+  };
 
-    // 1. Primary lookup: Case-insensitive exact match in news_articles
-    let { data: article } = await (supabase as any)
+  // 1. Primary lookup: Exact B-tree index match on normalized lowercase slug
+  const { data: article, error: primaryError } = await (supabase as any)
+    .from("news_articles")
+    .select(NEWS_DETAIL_PROJECTION)
+    .eq("slug", rawClean)
+    .limit(1)
+    .maybeSingle();
+
+  if (primaryError) {
+    throw primaryError;
+  }
+
+  if (article) {
+    const redirectUrl = article.slug !== originalSlug ? `/news/${article.slug}` : undefined;
+    return { type: "found", article: prepareArticle(article), redirectUrl };
+  }
+
+  // 2. Bounded Hash Variation Matching (prefix pattern avoids leading wildcard scans):
+  const hashMatch = rawClean.match(/^(.*?)-([a-f0-9]{4,8})$/);
+  if (hashMatch && hashMatch[1].length >= 6) {
+    const baseSlug = hashMatch[1];
+    const { data: prefixArticles } = await (supabase as any)
       .from("news_articles")
-      .select("*, translations:news_translations(*)")
-      .ilike("slug", rawClean)
-      .limit(1)
-      .maybeSingle();
+      .select(NEWS_DETAIL_PROJECTION)
+      .eq("is_published", true)
+      .ilike("slug", `${baseSlug}-%`)
+      .order("published_at", { ascending: false })
+      .limit(1);
 
-    if (article) {
-      const redirectUrl = article.slug !== slug ? `/news/${article.slug}` : undefined;
-      return { type: "found", article: prepareArticle(article), redirectUrl };
+    if (prefixArticles && prefixArticles.length > 0) {
+      const matched = prefixArticles[0];
+      return {
+        type: "found",
+        article: prepareArticle(matched),
+        redirectUrl: `/news/${matched.slug}`,
+      };
     }
+  } else if (!hashMatch && rawClean.length >= 6) {
+    const { data: suffixArticles } = await (supabase as any)
+      .from("news_articles")
+      .select(NEWS_DETAIL_PROJECTION)
+      .eq("is_published", true)
+      .ilike("slug", `${rawClean}-%`)
+      .order("published_at", { ascending: false })
+      .limit(1);
 
-    // 2. Hash Variation Matching:
-    // If input slug ends with a hash (e.g. "title-foo-bar-1a2b3c" where 1a2b3c is 4-8 hex chars)
-    const hashMatch = rawClean.match(/^(.*?)-([a-f0-9]{4,8})$/);
-    if (hashMatch) {
-      const baseSlug = hashMatch[1];
-      const { data: prefixArticles } = await (supabase as any)
-        .from("news_articles")
-        .select("*, translations:news_translations(*)")
-        .ilike("slug", `${baseSlug}-%`)
-        .order("published_at", { ascending: false })
-        .limit(1);
-
-      if (prefixArticles && prefixArticles.length > 0) {
-        const matched = prefixArticles[0];
-        return {
-          type: "found",
-          article: prepareArticle(matched),
-          redirectUrl: `/news/${matched.slug}`,
-        };
-      }
-    } else {
-      // Input slug did NOT have a hash (e.g. truncated URL or indexed without hash)
-      const { data: suffixArticles } = await (supabase as any)
-        .from("news_articles")
-        .select("*, translations:news_translations(*)")
-        .ilike("slug", `${rawClean}-%`)
-        .order("published_at", { ascending: false })
-        .limit(1);
-
-      if (suffixArticles && suffixArticles.length > 0) {
-        const matched = suffixArticles[0];
-        return {
-          type: "found",
-          article: prepareArticle(matched),
-          redirectUrl: `/news/${matched.slug}`,
-        };
-      }
+    if (suffixArticles && suffixArticles.length > 0) {
+      const matched = suffixArticles[0];
+      return {
+        type: "found",
+        article: prepareArticle(matched),
+        redirectUrl: `/news/${matched.slug}`,
+      };
     }
+  }
 
-    // 3. Check public_bulletins for legacy bulletin URLs
-    const { data: bulletin } = await (supabase as any)
+  // 3. Parallel legacy bulletin + cross-module (Job / Exam) slug check via indexed equality
+  const [bulletinRes, jobMatchRes, examMatchRes] = await Promise.all([
+    (supabase as any)
       .from("public_bulletins")
-      .select("*, organization:organizations(*), translations:bulletin_translations(*)")
-      .ilike("slug", rawClean)
+      .select(PUBLIC_BULLETIN_FALLBACK_PROJECTION)
+      .eq("slug", rawClean)
       .eq("status", "published")
       .limit(1)
-      .maybeSingle();
-
-    if (bulletin) {
-      const converted: NewsArticleDetailed = {
-        id: bulletin.id,
-        slug: bulletin.slug,
-        title: bulletin.title,
-        summary: bulletin.summary,
-        content: bulletin.content,
-        source_name: bulletin.source_name,
-        source_url: bulletin.source_url,
-        canonical_url: bulletin.source_url,
-        author: bulletin.author || bulletin.organization?.name || "SuchnaSetu Desk",
-        image_url: bulletin.image_url || null,
-        image_caption: null,
-        category_slug: bulletin.category || "governance",
-        subcategory: null,
-        state_code: null,
-        tags: bulletin.tags || [],
-        importance: bulletin.is_breaking ? "breaking" : "standard",
-        published_at: bulletin.published_at || bulletin.created_at || new Date().toISOString(),
-        created_at: bulletin.created_at || new Date().toISOString(),
-        updated_at: bulletin.created_at || new Date().toISOString(),
-        views_count: 0,
-        is_published: true,
-        ai_status: "not_started" as const,
-        content_hash: "",
-        category: {
-          slug: bulletin.category || "governance",
-          name: bulletin.category || "Public Notice",
-          name_hi: "सार्वजनिक सूचना",
-        },
-        organization: bulletin.organization || null,
-        translations: bulletin.translations || [],
-      } as unknown as NewsArticleDetailed;
-
-      return { type: "found", article: prepareArticle(converted) };
-    }
-
-    // 4. Cross-Module Resolution: Check if this slug belongs to a Job or Exam!
-    const { data: jobMatch } = await (supabase as any)
+      .maybeSingle(),
+    (supabase as any)
       .from("gov_jobs")
       .select("slug")
-      .ilike("slug", rawClean)
+      .eq("slug", rawClean)
+      .eq("status", "published")
       .limit(1)
-      .maybeSingle();
-
-    if (jobMatch?.slug) {
-      return { type: "cross_module_redirect", redirectUrl: `/jobs/${jobMatch.slug}` };
-    }
-
-    const { data: examMatch } = await (supabase as any)
+      .maybeSingle(),
+    (supabase as any)
       .from("gov_exams")
       .select("slug")
-      .ilike("slug", rawClean)
+      .eq("slug", rawClean)
+      .eq("status", "published")
+      .limit(1)
+      .maybeSingle(),
+  ]);
+
+  const bulletin = bulletinRes.data;
+  if (bulletin) {
+    const converted: NewsArticleDetailed = {
+      id: bulletin.id,
+      slug: bulletin.slug,
+      title: bulletin.title,
+      summary: bulletin.summary,
+      content: bulletin.content,
+      source_name: bulletin.source_name,
+      source_url: bulletin.source_url,
+      canonical_url: bulletin.source_url,
+      author: bulletin.author || bulletin.organization?.name || "SuchnaSetu Desk",
+      image_url: bulletin.image_url || null,
+      image_caption: null,
+      category_slug: bulletin.category || "governance",
+      subcategory: null,
+      state_code: null,
+      tags: [],
+      importance: bulletin.is_breaking ? "breaking" : "standard",
+      published_at: bulletin.published_at || bulletin.created_at || new Date().toISOString(),
+      created_at: bulletin.created_at || new Date().toISOString(),
+      updated_at: bulletin.created_at || new Date().toISOString(),
+      views_count: 0,
+      is_published: true,
+      ai_status: "not_started" as const,
+      content_hash: "",
+      category: {
+        slug: bulletin.category || "governance",
+        name: bulletin.category || "Public Notice",
+        name_hi: "सार्वजनिक सूचना",
+      },
+      organization: bulletin.organization || null,
+      translations: bulletin.translations || [],
+    } as unknown as NewsArticleDetailed;
+
+    return { type: "found", article: prepareArticle(converted) };
+  }
+
+  if (jobMatchRes.data?.slug) {
+    return { type: "cross_module_redirect", redirectUrl: `/jobs/${jobMatchRes.data.slug}` };
+  }
+
+  if (examMatchRes.data?.slug) {
+    return { type: "cross_module_redirect", redirectUrl: `/exams/${examMatchRes.data.slug}` };
+  }
+
+  // 4. Bounded keyword fallback for migrated article slugs (sanitized tokens, published only)
+  const cleanWords = rawClean
+    .split(/[-_]+/)
+    .map((w: string) => w.replace(/[^a-z0-9]/g, ""))
+    .filter((w: string) => w.length >= 4 && w.length <= 24 && !["news", "suchna", "setu", "india", "govt", "post", "with", "this", "that", "from", "2024", "2025", "2026"].includes(w));
+
+  if (cleanWords.length >= 2) {
+    const searchPattern = `%${cleanWords.slice(0, 3).join("%")}%`;
+    const { data: fuzzyArticles } = await (supabase as any)
+      .from("news_articles")
+      .select(NEWS_DETAIL_PROJECTION)
+      .eq("is_published", true)
+      .ilike("title", searchPattern)
+      .order("published_at", { ascending: false })
+      .limit(1);
+
+    if (fuzzyArticles && fuzzyArticles.length > 0) {
+      const matched = fuzzyArticles[0];
+      return {
+        type: "found",
+        article: prepareArticle(matched),
+        redirectUrl: `/news/${matched.slug}`,
+      };
+    }
+  }
+
+  // 5. Fallback: only if cleanSlug is a valid UUID, allow ID lookup
+  if (isUuid(rawClean)) {
+    const { data: byId } = await (supabase as any)
+      .from("news_articles")
+      .select(NEWS_DETAIL_PROJECTION)
+      .eq("id", rawClean)
       .limit(1)
       .maybeSingle();
 
-    if (examMatch?.slug) {
-      return { type: "cross_module_redirect", redirectUrl: `/exams/${examMatch.slug}` };
+    if (byId) {
+      return {
+        type: "found",
+        article: prepareArticle(byId),
+        redirectUrl: `/news/${byId.slug}`,
+      };
+    }
+  }
+
+  // 6. Canonical Seed Articles fallback
+  const canonicalMatch = CANONICAL_NEWS_ARTICLES.find(
+    (a) => a.slug.toLowerCase() === rawClean || a.slug.toLowerCase().startsWith(rawClean)
+  );
+  if (canonicalMatch) {
+    return { type: "found", article: canonicalMatch };
+  }
+
+  return { type: "not_found" };
+}
+
+/**
+ * Robust, bounded multi-tier slug resolution with short-lived incremental cache
+ * so duplicate metadata/notFound passes never re-run multi-query fallbacks.
+ */
+export async function resolveNewsArticleSlug(slug: string): Promise<NewsResolutionResult> {
+  try {
+    const rawClean = decodeURIComponent(slug).trim().toLowerCase().replace(/\/+$/, "");
+    // Short-circuit obvious invalid/scanner paths with zero DB queries
+    if (
+      !rawClean ||
+      rawClean.length > 220 ||
+      /\.(php|env|asp|aspx|jsp|cgi|xml|txt|json|png|jpe?g|gif|webp|svg|ico|css|js|map)$/i.test(rawClean)
+    ) {
+      return { type: "not_found" };
     }
 
-    // 5. Keyword search in news_articles for partial/migrated slugs
-    const cleanWords = rawClean
-      .split(/[-_]+/)
-      .filter((w: string) => w.length >= 4 && !["news", "suchna", "setu", "india", "govt", "post", "with", "this", "that", "from", "2024", "2025", "2026"].includes(w));
-
-    if (cleanWords.length >= 2) {
-      const searchPattern = `%${cleanWords.slice(0, 3).join("%")}%`;
-      const { data: fuzzyArticles } = await (supabase as any)
-        .from("news_articles")
-        .select("*, translations:news_translations(*)")
-        .ilike("title", searchPattern)
-        .order("published_at", { ascending: false })
-        .limit(1);
-
-      if (fuzzyArticles && fuzzyArticles.length > 0) {
-        const matched = fuzzyArticles[0];
-        return {
-          type: "found",
-          article: prepareArticle(matched),
-          redirectUrl: `/news/${matched.slug}`,
-        };
-      }
-    }
-
-    // 6. Fallback: only if cleanSlug is a valid UUID, allow ID lookup
-    if (isUuid(rawClean)) {
-      const { data: byId } = await (supabase as any)
-        .from("news_articles")
-        .select("*, translations:news_translations(*)")
-        .eq("id", rawClean)
-        .limit(1)
-        .maybeSingle();
-
-      if (byId) {
-        return {
-          type: "found",
-          article: prepareArticle(byId),
-          redirectUrl: `/news/${byId.slug}`,
-        };
-      }
-    }
-
-    // 7. Canonical Seed Articles fallback
-    const canonicalMatch = CANONICAL_NEWS_ARTICLES.find(
-      (a) => a.slug.toLowerCase() === rawClean || a.slug.toLowerCase().startsWith(rawClean)
-    );
-    if (canonicalMatch) {
-      return { type: "found", article: canonicalMatch };
-    }
-
-    return { type: "not_found" };
+    return await unstable_cache(
+      () => resolveNewsArticleSlugUncached(rawClean, slug),
+      [`news-slug-resolve-${rawClean}`],
+      { revalidate: 120, tags: ["news", `news-${rawClean}`] }
+    )();
   } catch (err) {
     console.error("[resolveNewsArticleSlug Error]", err);
     const canonicalMatch = CANONICAL_NEWS_ARTICLES.find(
@@ -430,27 +493,52 @@ export async function getRelatedNewsArticles(
       query = query.neq("id", articleId);
     }
 
+    const safeLimit = Math.max(1, Math.min(8, limit));
     const { data, error } = await query
       .order("published_at", { ascending: false })
-      .limit(limit);
+      .limit(safeLimit);
 
     if (error || !data || data.length === 0) {
       return CANONICAL_NEWS_ARTICLES.filter(
         (a) => a.id !== articleId && (a.category_slug === categorySlug || true)
-      ).slice(0, limit);
+      )
+        .slice(0, safeLimit)
+        .map((a) => ({
+          id: a.id,
+          slug: a.slug,
+          title: a.title,
+          summary: "",
+          source_name: a.source_name,
+          source_url: a.source_url,
+          category_slug: a.category_slug,
+          importance: a.importance,
+          ai_status: a.ai_status,
+          content_hash: a.content_hash,
+          published_at: a.published_at,
+          is_published: a.is_published,
+          views_count: a.views_count,
+          created_at: a.created_at,
+          updated_at: a.updated_at,
+          translations: a.translations?.map((t) => ({
+            id: t.id,
+            article_id: t.article_id,
+            language_code: t.language_code,
+            title: t.title,
+            summary: "",
+          })),
+        }));
     }
 
     // Filter out same article in-memory if non-UUID ID.
-    // NOTE: Related News cards strictly display title, category, source, and published_at (never body content).
-    // Omit heavy regex sanitization loops across related items to conserve Cloudflare Worker CPU.
+    // RelatedNewsStrip displays only title, category_slug, source_name, published_at, and Hindi title.
     const filtered = (data as NewsArticle[])
       .filter((a) => a.id !== articleId)
       .map((a) => ({
         ...a,
-        summary: a.summary?.trim() || a.title,
+        summary: "",
         content: null,
       }));
-    return filtered.slice(0, limit);
+    return filtered.slice(0, safeLimit);
   } catch {
     return CANONICAL_NEWS_ARTICLES.filter((a) => a.id !== articleId).slice(0, limit);
   }

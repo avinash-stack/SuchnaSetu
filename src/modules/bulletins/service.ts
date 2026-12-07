@@ -38,20 +38,14 @@ export async function getPublicBulletins(params: BulletinFilterParams = {}): Pro
 
 /**
  * Fetch top breaking news headlines for live marquee ticker.
- * Cached for 60 seconds with unstable_cache for high-speed loads.
+ * Uses minimal projection and caches for 60 seconds.
  */
 export const getBreakingBulletins = unstable_cache(
   async (limit: number = 5): Promise<PublicBulletinDetailed[]> => {
     const supabase = createPublicClient();
 
     const { data, error } = await (supabase.from("public_bulletins") as any)
-      .select(
-        `
-        *,
-        organization:organizations(*),
-        translations:bulletin_translations(*)
-      `
-      )
+      .select("id, slug, title, source_name, is_breaking, published_at")
       .eq("status", "published")
       .order("is_breaking", { ascending: false })
       .order("published_at", { ascending: false })
@@ -63,7 +57,38 @@ export const getBreakingBulletins = unstable_cache(
 
     return data as PublicBulletinDetailed[];
   },
-  ["breaking-bulletins-feed"],
+  ["breaking-bulletins-feed-v2"],
+  { revalidate: 60, tags: ["bulletins"] }
+);
+
+/**
+ * Combined lean homepage bulletin fetcher (replaces separate ticker + digest DB queries).
+ */
+export const getHomeBulletins = unstable_cache(
+  async (): Promise<{
+    breakingBulletins: PublicBulletinDetailed[];
+    latestBulletins: PublicBulletinDetailed[];
+  }> => {
+    const supabase = createPublicClient();
+
+    const { data, error } = await (supabase.from("public_bulletins") as any)
+      .select("id, slug, title, source_name, is_breaking, published_at")
+      .eq("status", "published")
+      .order("published_at", { ascending: false })
+      .limit(10);
+
+    if (error || !data) {
+      return { breakingBulletins: [], latestBulletins: [] };
+    }
+
+    const items = data as PublicBulletinDetailed[];
+    const breaking = items.filter((b) => b.is_breaking);
+    return {
+      breakingBulletins: (breaking.length > 0 ? breaking : items).slice(0, 5),
+      latestBulletins: items.slice(0, 5),
+    };
+  },
+  ["home-editorial-bulletins-v1"],
   { revalidate: 60, tags: ["bulletins"] }
 );
 

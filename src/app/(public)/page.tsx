@@ -5,13 +5,12 @@ import { constructMetadata, buildWebSiteJsonLd, buildSuchnaSetuOrgJsonLd } from 
 
 export const revalidate = 120; // Revalidate homepage every 2 minutes for high performance and fresh data
 import { INDIAN_STATES } from "@/lib/constants/states";
-import { getBreakingBulletins, getPublicBulletins } from "@/modules/bulletins/service";
-import { getPublicJobs } from "@/modules/jobs/service";
-import { getPublicExams } from "@/modules/exams/service";
+import { getHomeBulletins } from "@/modules/bulletins/service";
+import { getHomeJobs } from "@/modules/jobs/service";
+import { getHomeExams } from "@/modules/exams/service";
 import { getPublicAdmitCards } from "@/modules/admit-cards/service";
 import { getPublicResults } from "@/modules/results/service";
 import {
-  getTodaysUpdates,
   getComingSoonItems,
   getAnswerKeys,
   getOfficialSyllabi,
@@ -76,35 +75,26 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function HomePage() {
-  // Concurrent data fetching for homepage editorial and dynamic sections
+  // Concurrent data fetching for homepage editorial and dynamic sections (deduplicated & lean projections)
   const [
-    breakingBulletins,
-    { bulletins: latestBulletins },
-    { jobs: latestJobs },
-    { exams: upcomingExams },
+    { breakingBulletins, latestBulletins },
+    latestJobs,
+    upcomingExams,
     { admitCards: latestAdmitCards },
     { results: latestResults },
-    todaysUpdates,
     comingSoonItems,
     answerKeys,
     officialSyllabi,
   ] = await Promise.all([
-    getBreakingBulletins(5),
-    getPublicBulletins({ limit: 7 }),
-    getPublicJobs({ limit: 8 }),
-    getPublicExams({ limit: 6 }),
-    getPublicAdmitCards({ limit: 7 }),
-    getPublicResults({ limit: 6 }),
-    getTodaysUpdates(),
+    getHomeBulletins(),
+    getHomeJobs(8),
+    getHomeExams(6),
+    getPublicAdmitCards({ limit: 7, includeCount: false }),
+    getPublicResults({ limit: 6, includeCount: false }),
     getComingSoonItems(),
     getAnswerKeys(),
     getOfficialSyllabi(6),
   ]);
-
-  // Urgent closing jobs (application deadline within 10 days, max 7 items)
-  const urgentClosingJobs = latestJobs
-    .filter((j) => j.application_end_date && new Date(j.application_end_date).getTime() > Date.now())
-    .slice(0, 7);
 
   const webSiteJsonLd = buildWebSiteJsonLd();
   const orgJsonLd = buildSuchnaSetuOrgJsonLd();

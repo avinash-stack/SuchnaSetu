@@ -18,6 +18,38 @@ export async function getPublicExams(params: ExamFilterParams = {}) {
 }
 
 /**
+ * Lightweight cached homepage exam schedule query using explicit ExamListTable fields without count overhead.
+ */
+export const getHomeExams = unstable_cache(
+  async (limit: number = 6): Promise<GovExamDetailed[]> => {
+    const supabase = createPublicClient();
+    const { data, error } = await supabase
+      .from("gov_exams")
+      .select(
+        `
+        id,
+        slug,
+        title,
+        exam_code,
+        organization:organizations(id, name, acronym),
+        state:states_uts(code, name),
+        important_dates:exam_important_dates(id, title, event_date, date_type, display_order),
+        translations:gov_exam_translations(language_code, title, short_title)
+      `
+      )
+      .eq("status", "published")
+      .is("deleted_at", null)
+      .order("published_at", { ascending: false })
+      .limit(limit);
+
+    if (error || !data) return [];
+    return data as unknown as GovExamDetailed[];
+  },
+  ["home-upcoming-exams-v1"],
+  { revalidate: 60, tags: ["exams"] }
+);
+
+/**
  * Internal uncached fetcher for single exam by slug.
  */
 const fetchExamBySlugUncached = async (slug: string): Promise<GovExamDetailed | null> => {

@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "next/link";
@@ -30,17 +31,28 @@ export async function generateStaticParams() {
   return [];
 }
 
-async function getExamForSyllabus(slug: string): Promise<any> {
+const SYLLABUS_EXAM_PROJECTION = `
+  id,
+  slug,
+  title,
+  exam_code,
+  mode,
+  description,
+  syllabus_summary,
+  pattern_description,
+  marking_scheme,
+  official_notification_url,
+  organization:organizations!inner(id, name, acronym, slug)
+`;
+
+const getExamForSyllabus = cache(async (slug: string): Promise<any> => {
   const supabase = createPublicClient();
   const cleanSlug = decodeURIComponent(slug).trim();
 
-  // 1. Primary lookup by slug
+  // 1. Primary lookup by slug (B-tree index)
   const { data: bySlug } = await supabase
     .from("gov_exams")
-    .select(`
-      *,
-      organization:organizations!inner(*)
-    `)
+    .select(SYLLABUS_EXAM_PROJECTION)
     .eq("slug", cleanSlug)
     .maybeSingle();
 
@@ -50,10 +62,7 @@ async function getExamForSyllabus(slug: string): Promise<any> {
   if (isUuid(cleanSlug)) {
     const { data: byId } = await supabase
       .from("gov_exams")
-      .select(`
-        *,
-        organization:organizations!inner(*)
-      `)
+      .select(SYLLABUS_EXAM_PROJECTION)
       .eq("id", cleanSlug)
       .maybeSingle();
 
@@ -61,7 +70,7 @@ async function getExamForSyllabus(slug: string): Promise<any> {
   }
 
   return null;
-}
+});
 
 export async function generateMetadata({ params }: SyllabusDetailPageProps): Promise<Metadata> {
   const { slug } = await params;
@@ -101,6 +110,11 @@ export default async function SingleSyllabusPage({ params }: SyllabusDetailPageP
 
   const org = exam.organization;
   const syllabusData = (exam.syllabus as any) || {};
+  const syllabusDescription =
+    syllabusData.description ||
+    exam.syllabus_summary ||
+    exam.description ||
+    `${exam.title} official exam scheme and syllabus.`;
 
   const breadcrumbs = [
     { name: "Home", url: "/" },
@@ -111,10 +125,13 @@ export default async function SingleSyllabusPage({ params }: SyllabusDetailPageP
   const syllabusJsonLd = buildSyllabusJsonLd({
     title: `${exam.title} Official Syllabus 2026`,
     examName: exam.title,
-    description: syllabusData.description || exam.summary || `${exam.title} official exam scheme and syllabus.`,
+    description: syllabusDescription,
     url: `${getCanonicalSiteUrl()}/syllabus/${exam.slug || exam.id}`,
     organizationName: org?.name || "Government Authority",
-    markingScheme: (exam.marking_scheme as any)?.negative_marking || "Standard Examination Scheme",
+    markingScheme:
+      (typeof exam.marking_scheme === "string"
+        ? exam.marking_scheme
+        : (exam.marking_scheme as any)?.negative_marking) || "Standard Examination Scheme",
   });
 
   const breadcrumbJsonLd = buildBreadcrumbJsonLd(breadcrumbs);
@@ -188,7 +205,9 @@ export default async function SingleSyllabusPage({ params }: SyllabusDetailPageP
               <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-100 space-y-1">
                 <span className="font-bold text-slate-500 block">Marking Scheme</span>
                 <span className="text-amber-800 font-semibold text-sm">
-                  {(exam.marking_scheme as any)?.negative_marking || "Per Official Rules"}
+                  {(typeof exam.marking_scheme === "string"
+                    ? exam.marking_scheme
+                    : (exam.marking_scheme as any)?.negative_marking) || "Per Official Rules"}
                 </span>
               </div>
               <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-100 space-y-1">
@@ -210,11 +229,13 @@ export default async function SingleSyllabusPage({ params }: SyllabusDetailPageP
             </div>
 
             <div className="prose prose-slate max-w-none text-sm text-slate-700 space-y-4">
-              {syllabusData.description ? (
-                <p className="leading-relaxed">{syllabusData.description}</p>
+              {syllabusData.description || exam.syllabus_summary || exam.pattern_description ? (
+                <p className="leading-relaxed">
+                  {syllabusData.description || exam.syllabus_summary || exam.pattern_description}
+                </p>
               ) : (
                 <p className="leading-relaxed">
-                  {exam.summary || "The examination consists of objective multiple choice questions and descriptive papers covering General Studies, Aptitude, Subject Specialization, and Official Language comprehension."}
+                  {exam.description || "The examination consists of objective multiple choice questions and descriptive papers covering General Studies, Aptitude, Subject Specialization, and Official Language comprehension."}
                 </p>
               )}
 

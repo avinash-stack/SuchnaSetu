@@ -1,7 +1,67 @@
+import { cache } from "react";
+import { unstable_cache } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getPublicSupabaseClient } from "@/lib/supabase/public";
 import { CareerResource, CareerResourceCategory, ResourceFilterParams, ResourceListResult } from "./types";
 import { RESOURCE_CATEGORIES, FALLBACK_PILLAR_RESOURCES } from "./constants";
+
+const RESOURCE_CATEGORY_PROJECTION =
+  "slug, name, name_hi, description, display_order, icon, is_active";
+
+const RESOURCE_LISTING_PROJECTION = `
+  id,
+  slug,
+  title,
+  title_hi,
+  excerpt,
+  excerpt_hi,
+  category_slug,
+  tags,
+  reading_time_minutes,
+  status,
+  author_name,
+  author_role,
+  featured_image,
+  view_count,
+  published_at,
+  category:career_resource_categories(slug, name, name_hi, description, display_order, icon, is_active)
+`;
+
+const RESOURCE_DETAIL_PROJECTION = `
+  id,
+  slug,
+  title,
+  title_hi,
+  excerpt,
+  excerpt_hi,
+  content,
+  content_hi,
+  category_slug,
+  tags,
+  faqs,
+  reading_time_minutes,
+  status,
+  author_name,
+  author_role,
+  featured_image,
+  view_count,
+  published_at,
+  created_at,
+  updated_at,
+  category:career_resource_categories(slug, name, name_hi, description, display_order, icon, is_active)
+`;
+
+function normalizeListingResource(item: any): CareerResource {
+  return {
+    ...item,
+    tags: item.tags || [],
+    content: item.content ?? "",
+    content_hi: item.content_hi ?? null,
+    faqs: item.faqs ?? [],
+    created_at: item.created_at ?? item.published_at,
+    updated_at: item.updated_at ?? item.published_at,
+  } as CareerResource;
+}
 
 /**
  * Retrieves public career guidance articles with filtering, search, and pagination.
@@ -14,7 +74,7 @@ export async function getPublicResources(params: ResourceFilterParams = {}): Pro
 
   try {
     let query = (supabase.from("career_resources") as any)
-      .select("*, category:career_resource_categories(*)", { count: "exact" })
+      .select(RESOURCE_LISTING_PROJECTION, { count: "exact" })
       .eq("status", "published")
       .order("published_at", { ascending: false });
 
@@ -36,7 +96,7 @@ export async function getPublicResources(params: ResourceFilterParams = {}): Pro
 
     if (!error && data && data.length > 0) {
       return {
-        items: data as CareerResource[],
+        items: (data as any[]).map(normalizeListingResource),
         total: count || data.length,
         page,
         totalPages: Math.ceil((count || data.length) / limit),
@@ -68,12 +128,17 @@ export async function getPublicResources(params: ResourceFilterParams = {}): Pro
     );
   }
 
-  // Populate category objects on fallback items
+  // Populate category objects on fallback items (omit large body strings for listing cards)
   const categoryMap = new Map(RESOURCE_CATEGORIES.map((c) => [c.slug, c]));
-  const enriched = filtered.map((item) => ({
-    ...item,
-    category: categoryMap.get(item.category_slug),
-  }));
+  const enriched = filtered.map((item) =>
+    normalizeListingResource({
+      ...item,
+      content: "",
+      content_hi: null,
+      faqs: [],
+      category: categoryMap.get(item.category_slug),
+    })
+  );
 
   const total = enriched.length;
   const items = enriched.slice(offset, offset + limit);
@@ -89,13 +154,14 @@ export async function getPublicResources(params: ResourceFilterParams = {}): Pro
 
 /**
  * Retrieves a single career guidance resource by its slug.
+ * Deduplicated per-request via React.cache() between generateMetadata() and page rendering.
  */
-export async function getResourceBySlug(slug: string): Promise<CareerResource | null> {
+export const getResourceBySlug = cache(async (slug: string): Promise<CareerResource | null> => {
   const supabase = getPublicSupabaseClient();
 
   try {
     const { data, error } = await (supabase.from("career_resources") as any)
-      .select("*, category:career_resource_categories(*)")
+      .select(RESOURCE_DETAIL_PROJECTION)
       .eq("slug", slug)
       .eq("status", "published")
       .single();
@@ -117,37 +183,45 @@ export async function getResourceBySlug(slug: string): Promise<CareerResource | 
   }
 
   return null;
-}
+});
 
-/**
- * Retrieves all active career resource categories.
- */
-export async function getResourceCategories(): Promise<CareerResourceCategory[]> {
-  const supabase = getPublicSupabaseClient();
+const getCachedResourceCategories = unstable_cache(
+  async (): Promise<CareerResourceCategory[]> => {
+    const supabase = getPublicSupabaseClient();
 
-  try {
-    const { data, error } = await (supabase.from("career_resource_categories") as any)
-      .select("*")
-      .eq("is_active", true)
-      .order("display_order", { ascending: true });
+    try {
+      const { data, error } = await (supabase.from("career_resource_categories") as any)
+        .select(RESOURCE_CATEGORY_PROJECTION)
+        .eq("is_active", true)
+        .order("display_order", { ascending: true });
 
-    if (!error && data && data.length > 0) {
-      return data as CareerResourceCategory[];
+      if (!error && data && data.length > 0) {
+        return data as CareerResourceCategory[];
+      }
+    } catch (err) {
+      // Fall through to constants
     }
-  } catch (err) {
-    // Fall through to constants
-  }
 
-  return RESOURCE_CATEGORIES;
-}
+    return RESOURCE_CATEGORIES;
+  },
+  ["career-resource-categories"],
+  { revalidate: 300, tags: ["taxonomies"] }
+);
 
 /**
- * Retrieves 3 related career resources for cross-linking.
+ * Retrieves all active career resource categories (deduplicated + cached).
  */
-export async function getRelatedResources(currentSlug: string, categorySlug: string): Promise<CareerResource[]> {
+export const getResourceCategories = cache(async (): Promise<CareerResourceCategory[]> => {
+  return getCachedResourceCategories();
+});
+
+/**
+ * Retrieves 3 related career resources for cross-linking (listing projection without full body).
+ */
+export const getRelatedResources = cache(async (currentSlug: string, categorySlug: string): Promise<CareerResource[]> => {
   const result = await getPublicResources({ category: categorySlug, limit: 4 });
   return result.items.filter((r) => r.slug !== currentSlug).slice(0, 3);
-}
+});
 
 /**
  * Saves a newly generated resource to Supabase.

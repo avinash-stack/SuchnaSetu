@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "next/link";
@@ -34,6 +35,73 @@ export async function generateStaticParams() {
   }));
 }
 
+const STATE_JOB_PROJECTION = `
+  id,
+  slug,
+  title,
+  total_vacancies,
+  application_end_date,
+  state_code,
+  organization:organizations!inner(id, name, acronym, slug),
+  qualification:qualifications(id, name, slug),
+  state:states_uts(code, name)
+`;
+
+const STATE_EXAM_PROJECTION = `
+  id,
+  slug,
+  title,
+  exam_code,
+  mode,
+  state_code,
+  organization:organizations!inner(id, name, acronym, slug),
+  state:states_uts(code, name),
+  important_dates:exam_important_dates(id, title, event_date, date_type, display_order)
+`;
+
+const STATE_ORG_PROJECTION = "id, name, acronym, slug, type, jurisdiction";
+
+/**
+ * Deduplicated per-request fetcher shared between generateMetadata() and StatePortalPage.
+ */
+const getStatePortalData = cache(async (stateCodeUpper: string) => {
+  const supabase = createPublicClient();
+
+  const [jobsRes, examsRes, orgsRes] = await Promise.all([
+    supabase
+      .from("gov_jobs")
+      .select(STATE_JOB_PROJECTION, { count: "exact" })
+      .eq("status", "published")
+      .is("deleted_at", null)
+      .eq("state_code", stateCodeUpper)
+      .order("published_at", { ascending: false })
+      .limit(30),
+    supabase
+      .from("gov_exams")
+      .select(STATE_EXAM_PROJECTION, { count: "exact" })
+      .eq("status", "published")
+      .is("deleted_at", null)
+      .eq("state_code", stateCodeUpper)
+      .order("published_at", { ascending: false })
+      .limit(20),
+    supabase
+      .from("organizations")
+      .select(STATE_ORG_PROJECTION)
+      .eq("state_code", stateCodeUpper)
+      .eq("is_active", true)
+      .order("name", { ascending: true })
+      .limit(30),
+  ]);
+
+  return {
+    jobs: (jobsRes.data || []) as any[],
+    jobsCount: jobsRes.count ?? (jobsRes.data?.length || 0),
+    exams: (examsRes.data || []) as any[],
+    examsCount: examsRes.count ?? (examsRes.data?.length || 0),
+    orgs: (orgsRes.data || []) as any[],
+  };
+});
+
 export async function generateMetadata({ params }: StatePageProps): Promise<Metadata> {
   const { stateCode } = await params;
   const state = getStateByCode(stateCode);
@@ -46,23 +114,8 @@ export async function generateMetadata({ params }: StatePageProps): Promise<Meta
     });
   }
 
-  const supabase = createPublicClient();
-  const [{ count: jobsCount }, { count: examsCount }] = await Promise.all([
-    supabase
-      .from("gov_jobs")
-      .select("id", { count: "exact", head: true })
-      .eq("status", "published")
-      .is("deleted_at", null)
-      .eq("state_code", state.code),
-    supabase
-      .from("gov_exams")
-      .select("id", { count: "exact", head: true })
-      .eq("status", "published")
-      .is("deleted_at", null)
-      .eq("state_code", state.code),
-  ]);
-
-  const isEmptyPortal = (jobsCount || 0) + (examsCount || 0) === 0;
+  const { jobsCount, examsCount } = await getStatePortalData(state.code);
+  const isEmptyPortal = jobsCount + examsCount === 0;
 
   const title = `${state.name} Government Jobs 2026 - Latest Sarkari Naukri & ${state.pscAcronym} Notifications`;
   const description = `Find verified ${state.name} government jobs, ${state.pscName} (${state.pscAcronym}) recruitment notifications, exams, syllabus, and admit cards with direct official apply links.`;
@@ -91,40 +144,7 @@ export default async function StatePortalPage({ params }: StatePageProps) {
     notFound();
   }
 
-  const supabase = createPublicClient();
-
-  // Fetch published jobs for this state
-  const { data: jobs } = await supabase
-    .from("gov_jobs")
-    .select(`
-      *,
-      organization:organizations!inner(*)
-    `)
-    .eq("status", "published")
-    .is("deleted_at", null)
-    .eq("state_code", state.code)
-    .order("published_at", { ascending: false })
-    .limit(30);
-
-  // Fetch published exams for this state
-  const { data: exams } = await supabase
-    .from("gov_exams")
-    .select(`
-      *,
-      organization:organizations!inner(*)
-    `)
-    .eq("status", "published")
-    .is("deleted_at", null)
-    .eq("state_code", state.code)
-    .order("published_at", { ascending: false })
-    .limit(20);
-
-  // Fetch verified organizations in this state
-  const { data: orgs } = await supabase
-    .from("organizations")
-    .select("*")
-    .eq("state_code", state.code)
-    .order("name", { ascending: true });
+  const { jobs, exams, orgs } = await getStatePortalData(state.code);
 
   const breadcrumbs = [
     { name: "Home", url: "/" },
@@ -284,7 +304,7 @@ export default async function StatePortalPage({ params }: StatePageProps) {
                         {org.name} {org.acronym && `(${org.acronym})`}
                       </Link>
                       <span className="text-[10px] text-slate-400 block font-mono capitalize">
-                        {org.category || "State Commission"}
+                        {org.type || org.jurisdiction || "State Commission"}
                       </span>
                     </div>
                   ))}
