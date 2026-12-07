@@ -1,3 +1,5 @@
+import { getCanonicalSiteUrl } from "@/lib/constants";
+
 /**
  * GitHub Actions Workflow Dispatch Service
  * 
@@ -37,18 +39,56 @@ export function getGitHubRepository(): string {
 }
 
 /**
+ * Blocks GitHub Actions workflow dispatch from staging or non-production environments
+ * so staging instances cannot trigger production ingestion runs targeting prod Supabase.
+ */
+export function getGitHubDispatchDisabledReason(): string | null {
+  if (process.env.GITHUB_DISPATCH_ENABLED === "false") {
+    return "GitHub Actions workflow dispatch is disabled (GITHUB_DISPATCH_ENABLED=false).";
+  }
+
+  const appEnv = (process.env.APP_ENV || process.env.CLOUDFLARE_ENV || "").toLowerCase();
+  if (appEnv === "staging" || appEnv === "preview") {
+    return `GitHub Actions workflow dispatch is disabled in the "${appEnv}" environment.`;
+  }
+
+  const canonicalUrl = getCanonicalSiteUrl();
+  if (
+    process.env.NODE_ENV === "production" &&
+    canonicalUrl !== "https://suchnasetu.in" &&
+    process.env.GITHUB_DISPATCH_ENABLED !== "true"
+  ) {
+    return `GitHub Actions workflow dispatch is blocked for non-production origin (${canonicalUrl}).`;
+  }
+
+  return null;
+}
+
+/**
  * Dispatches the appropriate ingestion workflow via GitHub Actions REST API.
  */
 export async function dispatchGitHubSyncWorkflow(
   options: WorkflowDispatchOptions
 ): Promise<WorkflowDispatchResult> {
+  const workflowFile = options.syncType === "news" ? "news-sync.yml" : "data-sync.yml";
+  const disabledReason = getGitHubDispatchDisabledReason();
+  if (disabledReason) {
+    return {
+      success: false,
+      workflow: workflowFile,
+      executionMode: "github_actions_runner",
+      message: "GitHub Actions workflow dispatch blocked outside production",
+      error: disabledReason,
+    };
+  }
+
   const token = getGitHubDispatchToken();
   const repo = getGitHubRepository();
 
   if (!token) {
     return {
       success: false,
-      workflow: options.syncType === "news" ? "news-sync.yml" : "data-sync.yml",
+      workflow: workflowFile,
       executionMode: "github_actions_runner",
       message: "GitHub dispatch token not configured on server",
       error:
@@ -77,9 +117,6 @@ export async function dispatchGitHubSyncWorkflow(
       error: "sourceId is required when syncType is 'source'",
     };
   }
-
-  // Route to the appropriate workflow file
-  const workflowFile = options.syncType === "news" ? "news-sync.yml" : "data-sync.yml";
   const dispatchUrl = `https://api.github.com/repos/${repo}/actions/workflows/${workflowFile}/dispatches`;
 
   const inputs: Record<string, string> = {

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
+import { verifyCronRequestAuth } from "@/lib/auth/cron";
 
 export const dynamic = "force-dynamic";
 
@@ -17,19 +18,9 @@ export async function GET(request: NextRequest) {
 }
 
 async function handleRevalidate(request: NextRequest) {
-  const cronSecret = process.env.CRON_SECRET;
-  const authHeader = request.headers.get("authorization");
-  const bearerToken = authHeader?.startsWith("Bearer ") ? authHeader.substring(7) : null;
-  const keyParam = request.nextUrl.searchParams.get("key") || request.nextUrl.searchParams.get("secret");
-
-  if (cronSecret) {
-    const isAuthorized = bearerToken === cronSecret || keyParam === cronSecret;
-    if (!isAuthorized) {
-      return NextResponse.json(
-        { error: "Unauthorized: Invalid or missing revalidation secret." },
-        { status: 401 }
-      );
-    }
+  const auth = verifyCronRequestAuth(request);
+  if (!auth.authorized) {
+    return auth.response;
   }
 
   const pathParam = request.nextUrl.searchParams.get("path");

@@ -37,3 +37,15 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 .env*
+.dev.vars
+.dev.vars.*
+
+# Environment files and secrets
+.env*
+!.env.example
+env.local
+env.*.local
+
+# Cloudflare local secrets
+.dev.vars
+.dev.vars.*

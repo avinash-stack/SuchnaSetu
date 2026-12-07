@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { dispatchGitHubSyncWorkflow, getGitHubDispatchToken } from "@/lib/github/dispatch";
+import { verifyCronRequestAuth } from "@/lib/auth/cron";
+import {
+  dispatchGitHubSyncWorkflow,
+  getGitHubDispatchDisabledReason,
+  getGitHubDispatchToken,
+} from "@/lib/github/dispatch";
 
 export const dynamic = "force-dynamic";
 
@@ -17,23 +22,26 @@ export async function POST(request: NextRequest) {
 }
 
 async function handleNewsSyncCron(request: NextRequest) {
-  const cronSecret = process.env.CRON_SECRET;
-  const authHeader = request.headers.get("authorization");
-  const bearerToken = authHeader?.startsWith("Bearer ") ? authHeader.substring(7) : null;
-  const keyParam = request.nextUrl.searchParams.get("key") || request.nextUrl.searchParams.get("secret");
-
-  // 1. Authenticate trigger
-  if (cronSecret) {
-    const isAuthorized = bearerToken === cronSecret || keyParam === cronSecret;
-    if (!isAuthorized) {
-      return NextResponse.json(
-        { success: false, error: "Unauthorized: Invalid or missing cron secret." },
-        { status: 401 }
-      );
-    }
+  // 1. Fail-closed trigger authentication
+  const auth = verifyCronRequestAuth(request);
+  if (!auth.authorized) {
+    return auth.response;
   }
 
-  // 2. Verify dispatch capability
+  // 2. Enforce staging/non-production workflow dispatch isolation
+  const disabledReason = getGitHubDispatchDisabledReason();
+  if (disabledReason) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: disabledReason,
+        executionMode: "github_actions_runner",
+      },
+      { status: 403 }
+    );
+  }
+
+  // 3. Verify dispatch capability
   const token = getGitHubDispatchToken();
   if (!token) {
     return NextResponse.json(

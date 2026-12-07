@@ -19,5 +19,37 @@
     // SECURITY NOTICE:
     // SUPABASE_SERVICE_ROLE_KEY is a privileged secret and must NEVER be placed in wrangler.jsonc.
     // Set it via: wrangler secret put SUPABASE_SERVICE_ROLE_KEY
+  },
+  "env": {
+    "staging": {
+      "name": "suchnasetu-staging",
+      "main": ".open-next/worker.js",
+      "compatibility_date": "2024-12-30",
+      "compatibility_flags": [
+        "nodejs_compat"
+      ],
+      "assets": {
+        "directory": ".open-next/assets",
+        "binding": "ASSETS"
+      },
+      "workers_dev": true,
+      "observability": {
+        "enabled": true
+      },
+      "vars": {
+        "APP_ENV": "staging",
+        "GITHUB_DISPATCH_ENABLED": "false",
+        "SYNC_ENABLED": "false",
+        "DISCOVERY_ENABLED": "false",
+        "AI_SEARCH_ENABLED": "false"
+        // Staging site URLs (NEXT_PUBLIC_SITE_URL, SITE_URL, NEXT_PUBLIC_APP_URL) and
+        // staging public Supabase variables (NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY)
+        // must be supplied for the staging build and configured in Cloudflare Dashboard for `--env staging`
+        // (never copy production URLs or keys).
+        // Secrets must be set exclusively via:
+        //   wrangler secret put SUPABASE_SERVICE_ROLE_KEY --env staging
+        //   wrangler secret put CRON_SECRET --env staging
+      }
+    }
   }
 }
